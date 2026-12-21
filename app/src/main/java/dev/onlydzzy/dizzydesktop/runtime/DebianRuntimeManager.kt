@@ -77,15 +77,18 @@ class DebianRuntimeManager(private val context: Context) {
         check(status().installed) { "Debian is not installed" }
         val proot = File(context.applicationInfo.nativeLibraryDir, "libdizzyproot.so")
         check(proot.canExecute()) { "Embedded PRoot is unavailable" }
+        val temp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
         val process = ProcessBuilder(
             proot.absolutePath,
             "-0",
-            "-r", rootfs.absolutePath,
+            "-R", rootfs.absolutePath,
             "/usr/bin/env",
             "HOME=/root",
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             *command.toTypedArray(),
-        ).redirectErrorStream(true).start()
+        ).apply {
+            environment()["PROOT_TMP_DIR"] = temp.absolutePath
+        }.redirectErrorStream(true).start()
         if (!process.waitFor(15, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             error("Linux command timed out")
@@ -111,18 +114,23 @@ class DebianRuntimeManager(private val context: Context) {
                 readFully(input, header)
                 if (header.all { it == 0.toByte() }) break
                 val name = text(header, 0, 100)
+                val mode = number(header, 100, 8).toInt()
                 val size = number(header, 124, 12)
                 val type = header[156].toInt().toChar()
                 val target = File(destination, name)
-                val base = destination.canonicalFile
-                check(target.canonicalFile.path.startsWith(base.path + File.separator)) { "Archive path escapes rootfs" }
+                val base = destination.toPath().normalize()
+                check(target.toPath().normalize().startsWith(base)) { "Archive path escapes rootfs" }
                 when (type) {
-                    '5' -> target.mkdirs()
-                    '2' -> {
+                    '5' -> { target.mkdirs(); Os.chmod(target.path, mode) }
+                    '2', '1' -> {
                         target.parentFile?.mkdirs()
                         Os.symlink(text(header, 157, 100), target.path)
                     }
-                    else -> { target.parentFile?.mkdirs(); target.outputStream().use { copy(input, it, size) } }
+                    else -> {
+                        target.parentFile?.mkdirs()
+                        target.outputStream().use { copy(input, it, size) }
+                        Os.chmod(target.path, mode)
+                    }
                 }
                 skip(input, (512 - size % 512) % 512)
             }

@@ -39,3 +39,4 @@ APK хранится в кэше Dizzy Desktop. При штатном сбое �
 - [Дорожная карта](docs/architecture/roadmap.md)
 - [Матрица устройств](docs/testing/device-matrix.md)
 - [ADR 0001 — Android-основа](docs/decisions/0001-android-foundation.md)
+- [Прототип Debian ARM64](linux/poc/README.md)

@@ -87,6 +87,7 @@ class DebianRuntimeManager(private val context: Context) {
             environment()["HOME"] = "/root"
             environment()["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             environment()["PROOT_TMP_DIR"] = temp.absolutePath
+            environment()["PROOT_NO_SECCOMP"] = "1"
         }.redirectErrorStream(true).start()
         if (!process.waitFor(15, TimeUnit.SECONDS)) {
             process.destroyForcibly()
@@ -128,8 +129,9 @@ class DebianRuntimeManager(private val context: Context) {
                     '1' -> {
                         target.parentFile?.mkdirs()
                         val linkTarget = File(destination, text(header, 157, 100))
-                        if (linkTarget.exists()) {
-                            Os.link(linkTarget.path, target.path)
+                        if (linkTarget.isFile) {
+                            linkTarget.inputStream().use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                            Os.chmod(target.path, mode and 0xFFF)
                         } else {
                             Os.symlink(text(header, 157, 100), target.path)
                         }

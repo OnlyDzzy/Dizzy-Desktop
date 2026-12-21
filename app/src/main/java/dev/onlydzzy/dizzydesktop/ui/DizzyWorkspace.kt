@@ -43,6 +43,7 @@ private val windowBoundsSaver = listSaver<WindowBounds?, Float>(
 fun DizzyWorkspace() {
     var started by rememberSaveable { mutableStateOf(false) }
     var windowOpen by rememberSaveable { mutableStateOf(false) }
+    var runtimeWindow by rememberSaveable { mutableStateOf(false) }
     var windowBounds by rememberSaveable(stateSaver = windowBoundsSaver) {
         mutableStateOf<WindowBounds?>(null)
     }
@@ -74,7 +75,14 @@ fun DizzyWorkspace() {
                             fun currentBounds() =
                                 (windowBounds ?: initial).fit(workspaceWidth, workspaceHeight)
                             val bounds = currentBounds()
-                            DeviceWindow(
+                            if (runtimeWindow) {
+                                RuntimeWindow(
+                                    modifier = Modifier.offset {
+                                        IntOffset((bounds.x * density).roundToInt(), (bounds.y * density).roundToInt())
+                                    }.size(bounds.width.dp, bounds.height.dp),
+                                    onClose = { windowOpen = false; runtimeWindow = false },
+                                )
+                            } else DeviceWindow(
                                 modifier = Modifier.offset {
                                     IntOffset(
                                         (bounds.x * density).roundToInt(),
@@ -117,6 +125,10 @@ fun DizzyWorkspace() {
                                     onClick = { windowOpen = true },
                                     shape = CutCornerShape(topEnd = 8.dp),
                                 ) { Text(stringResource(R.string.device)) }
+                                OutlinedButton(
+                                    onClick = { runtimeWindow = true; windowOpen = true },
+                                    shape = CutCornerShape(topEnd = 8.dp),
+                                ) { Text(stringResource(R.string.linux_runtime)) }
                                 UpdateButton()
                             }
                             Text(

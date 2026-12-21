@@ -12,8 +12,8 @@ android {
         applicationId = "dev.onlydzzy.dizzydesktop"
         minSdk = 30
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = 6
+        versionName = "0.1.5"
     }
 
     buildFeatures {
@@ -23,6 +23,23 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+        }
+    }
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("DIZZY_RELEASE_KEYSTORE")
+            val keystorePassword = System.getenv("DIZZY_RELEASE_KEYSTORE_PASSWORD")
+            if (!keystorePath.isNullOrBlank() && !keystorePassword.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = keystorePassword
+                keyAlias = "dizzy-desktop"
+                keyPassword = keystorePassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {

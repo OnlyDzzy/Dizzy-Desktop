@@ -24,6 +24,7 @@ import dev.onlydzzy.dizzydesktop.R
 import dev.onlydzzy.dizzydesktop.update.GitHubUpdates
 import dev.onlydzzy.dizzydesktop.update.UpdateAsset
 import dev.onlydzzy.dizzydesktop.update.UpdateCheck
+import dev.onlydzzy.dizzydesktop.update.UpdateIntegrityException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -112,8 +113,11 @@ internal fun UpdateButton() {
                                 UpdateDialog.Ready(file)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
+                            } catch (error: UpdateIntegrityException) {
+                                Log.w("DizzyUpdate", "APK verification failed", error)
+                                UpdateDialog.Message(R.string.update_integrity_failed)
                             } catch (error: Exception) {
-                                Log.w("DizzyUpdate", "Update download or verification failed", error)
+                                Log.w("DizzyUpdate", "Update download failed", error)
                                 UpdateDialog.Message(R.string.update_download_failed)
                             }
                         }
@@ -123,7 +127,7 @@ internal fun UpdateButton() {
                     onClick = {
                         try {
                             if (!state.file.isFile) {
-                                dialog = UpdateDialog.Message(R.string.update_download_failed)
+                                dialog = UpdateDialog.Message(R.string.update_file_missing)
                             } else if (!context.packageManager.canRequestPackageInstalls()) {
                                 dialog = state.copy(permissionNeeded = true)
                                 context.startActivity(

@@ -30,6 +30,8 @@
     <string name="update_ready">Обновление проверено. Подтвердите установку в системном окне Android.</string>
     <string name="update_allow_install">Разрешите установку приложений из Dizzy Desktop в настройках Android. Затем вернитесь и снова нажмите «Установить».</string>
     <string name="update_install">Установить</string>
-    <string name="update_download_failed">Не удалось скачать или проверить APK. Повторите проверку обновлений.</string>
+    <string name="update_download_failed">Не удалось скачать и сохранить APK. Проверьте подключение и свободное место, затем повторите попытку.</string>
+    <string name="update_integrity_failed">APK не прошёл проверку размера, контрольной суммы, версии или подписи. Установка остановлена.</string>
+    <string name="update_file_missing">Скачанный APK отсутствует в кэше. Проверьте обновления и скачайте его повторно.</string>
     <string name="update_install_failed">Не удалось открыть установщик Android.</string>
 </resources>

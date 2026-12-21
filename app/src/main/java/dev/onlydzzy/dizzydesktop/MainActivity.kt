@@ -6,8 +6,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
 import dev.onlydzzy.dizzydesktop.ui.DizzyTheme
 import dev.onlydzzy.dizzydesktop.ui.DizzyWorkspace
+import dev.onlydzzy.dizzydesktop.update.GitHubUpdates
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -17,5 +20,6 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         setContent { DizzyTheme { DizzyWorkspace() } }
+        lifecycleScope.launch { GitHubUpdates.clearObsolete(applicationContext) }
     }
 }

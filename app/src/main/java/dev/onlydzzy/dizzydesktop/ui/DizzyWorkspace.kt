@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import dev.onlydzzy.dizzydesktop.BuildConfig
 import dev.onlydzzy.dizzydesktop.R
 import dev.onlydzzy.dizzydesktop.device.DeviceSnapshot
 import dev.onlydzzy.dizzydesktop.device.readDeviceSnapshot
@@ -56,12 +57,20 @@ fun DizzyWorkspace() {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             OutlinedButton(
                                 onClick = { windowOpen = true },
                                 shape = CutCornerShape(topEnd = 8.dp),
                             ) { Text(stringResource(R.string.device)) }
                             UpdateButton()
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = stringResource(R.string.app_version, BuildConfig.VERSION_NAME),
+                                color = colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                            )
                         }
                     }
                 }

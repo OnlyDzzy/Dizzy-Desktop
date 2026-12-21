@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">Dizzy Desktop</string>
+    <string name="app_version">v%1$s</string>
     <string name="enter_workspace">Открыть рабочий стол</string>
     <string name="device">Устройство</string>
     <string name="close">Закрыть</string>

@@ -88,6 +88,7 @@ class DebianRuntimeManager(private val context: Context) {
             environment()["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             environment()["PROOT_TMP_DIR"] = temp.absolutePath
             environment()["PROOT_NO_SECCOMP"] = "1"
+            environment()["PROOT_LOADER"] = File(context.applicationInfo.nativeLibraryDir, "libproot_loader.so").absolutePath
         }.redirectErrorStream(true).start()
         if (!process.waitFor(15, TimeUnit.SECONDS)) {
             process.destroyForcibly()

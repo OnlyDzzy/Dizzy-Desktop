@@ -41,14 +41,13 @@ private val windowBoundsSaver = listSaver<WindowBounds?, Float>(
 
 @Composable
 fun DizzyWorkspace() {
-    var started by rememberSaveable { mutableStateOf(false) }
-    var windowOpen by rememberSaveable { mutableStateOf(false) }
-    var runtimeWindow by rememberSaveable { mutableStateOf(false) }
+    var windowOpen by rememberSaveable { mutableStateOf(true) }
+    var runtimeWindow by rememberSaveable { mutableStateOf(true) }
     var windowBounds by rememberSaveable(stateSaver = windowBoundsSaver) {
         mutableStateOf<WindowBounds?>(null)
     }
-    BackHandler(enabled = started) {
-        if (windowOpen) windowOpen = false else started = false
+    BackHandler(enabled = windowOpen) {
+        windowOpen = false
     }
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.background) {
@@ -64,7 +63,7 @@ fun DizzyWorkspace() {
                     drawLine(colors.primary.copy(alpha = 0.1f), Offset(0f, y), Offset(size.width, y))
                 }
             }
-            if (started) {
+            run {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
                         if (windowOpen && maxWidth > 0.dp && maxHeight > 0.dp) {
@@ -122,7 +121,7 @@ fun DizzyWorkspace() {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 OutlinedButton(
-                                    onClick = { windowOpen = true },
+                                    onClick = { runtimeWindow = false; windowOpen = true },
                                     shape = CutCornerShape(topEnd = 8.dp),
                                 ) { Text(stringResource(R.string.device)) }
                                 OutlinedButton(
@@ -139,25 +138,6 @@ fun DizzyWorkspace() {
                             )
                         }
                     }
-                }
-            } else {
-                Column(
-                    Modifier.align(Alignment.Center).safeDrawingPadding().padding(24.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = colors.primary,
-                    )
-                    Button(
-                        onClick = {
-                            started = true
-                            windowOpen = true
-                        },
-                        shape = CutCornerShape(topEnd = 12.dp),
-                    ) { Text(stringResource(R.string.enter_workspace)) }
                 }
             }
         }

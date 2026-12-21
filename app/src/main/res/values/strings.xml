@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name">Dizzy Desktop</string>
+    <string name="enter_workspace">Открыть рабочий стол</string>
+    <string name="device">Устройство</string>
+    <string name="close">Закрыть</string>
+    <string name="refresh">Обновить</string>
+    <string name="loading">Чтение параметров устройства…</string>
+    <string name="read_failed">Не удалось прочитать параметры устройства.</string>
+    <string name="android_version">Android %1$s · API %2$d</string>
+    <string name="abi">ABI</string>
+    <string name="cpu">Доступные ядра CPU</string>
+    <string name="ram">Свободная / общая RAM</string>
+    <string name="storage">Свободное место</string>
+    <string name="displays">Доступные дисплеи</string>
+    <string name="inputs">Внешние устройства ввода</string>
+    <string name="vulkan">Vulkan (сведения Android)</string>
+    <string name="unreported">Не заявлен</string>
+    <string name="gib">%1$.1f ГиБ</string>
+    <string name="update_check">Проверить обновления</string>
+    <string name="update_title">Обновления Dizzy Desktop</string>
+    <string name="update_checking">Проверяем GitHub Releases…</string>
+    <string name="update_no_release">В GitHub пока нет опубликованных релизов.</string>
+    <string name="update_no_apk">В последнем релизе нет APK для обновления.</string>
+    <string name="update_current">Установлена актуальная версия.</string>
+    <string name="update_check_failed">Не удалось проверить обновления. Проверьте подключение и доступность репозитория GitHub.</string>
+    <string name="update_available">Доступна версия %1$s.</string>
+    <string name="update_download">Скачать</string>
+    <string name="update_downloading">Загрузка обновления — %1$d%%</string>
+    <string name="update_ready">Обновление проверено. Подтвердите установку в системном окне Android.</string>
+    <string name="update_allow_install">Разрешите установку приложений из Dizzy Desktop в настройках Android. Затем вернитесь и снова нажмите «Установить».</string>
+    <string name="update_install">Установить</string>
+    <string name="update_download_failed">Не удалось скачать или проверить APK. Повторите проверку обновлений.</string>
+    <string name="update_install_failed">Не удалось открыть установщик Android.</string>
+</resources>

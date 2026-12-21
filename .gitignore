@@ -8,3 +8,5 @@ local.properties
 .DS_Store
 *.jks
 *.keystore
+*.so
+!app/src/main/jniLibs/**/*.so

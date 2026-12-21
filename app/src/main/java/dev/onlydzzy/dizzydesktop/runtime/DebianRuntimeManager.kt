@@ -12,6 +12,7 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import javax.net.ssl.HttpsURLConnection
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 data class DebianRuntimeStatus(val installed: Boolean, val sizeBytes: Long)
@@ -71,6 +72,28 @@ class DebianRuntimeManager(private val context: Context) {
     }
 
     suspend fun remove() = withContext(Dispatchers.IO) { if (rootfs.exists()) rootfs.deleteRecursively() }
+
+    suspend fun runCommand(command: List<String>): String = withContext(Dispatchers.IO) {
+        check(status().installed) { "Debian is not installed" }
+        val proot = File(context.applicationInfo.nativeLibraryDir, "libdizzyproot.so")
+        check(proot.canExecute()) { "Embedded PRoot is unavailable" }
+        val process = ProcessBuilder(
+            proot.absolutePath,
+            "-0",
+            "-r", rootfs.absolutePath,
+            "/usr/bin/env",
+            "HOME=/root",
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            *command.toTypedArray(),
+        ).redirectErrorStream(true).start()
+        if (!process.waitFor(15, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            error("Linux command timed out")
+        }
+        val output = process.inputStream.bufferedReader().use { it.readText().trim() }
+        check(process.exitValue() == 0) { output.ifBlank { "Linux command failed" } }
+        output
+    }
 
     private fun open(uri: URI, auth: String?): HttpsURLConnection {
         return (uri.toURL().openConnection() as HttpsURLConnection).apply {

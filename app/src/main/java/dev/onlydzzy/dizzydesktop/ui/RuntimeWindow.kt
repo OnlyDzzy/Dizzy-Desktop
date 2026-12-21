@@ -24,6 +24,7 @@ internal fun RuntimeWindow(modifier: Modifier, onClose: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
+    var commandOutput by remember { mutableStateOf<String?>(null) }
     Surface(modifier, shape = CutCornerShape(topEnd = 16.dp, bottomStart = 16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)) {
         Column(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -38,6 +39,10 @@ internal fun RuntimeWindow(modifier: Modifier, onClose: () -> Unit) {
                 Text(if (status.installed) stringResource(R.string.debian_installed, status.sizeBytes / 1_048_576) else stringResource(R.string.debian_not_installed))
                 if (busy) LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            commandOutput?.let {
+                Text(stringResource(R.string.debian_command_result), style = MaterialTheme.typography.labelLarge)
+                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(enabled = !busy, onClick = {
                         busy = true; progress = 0; error = null
@@ -51,6 +56,15 @@ internal fun RuntimeWindow(modifier: Modifier, onClose: () -> Unit) {
                     TextButton(enabled = !busy && status.installed, onClick = { scope.launch { manager.remove(); status = manager.status() } }) {
                         Text(stringResource(R.string.debian_remove))
                     }
+                OutlinedButton(enabled = !busy && status.installed, onClick = {
+                    busy = true
+                    error = null
+                    scope.launch {
+                        try { commandOutput = manager.runCommand(listOf("uname", "-a")) }
+                        catch (failure: Exception) { error = failure.message ?: "Linux command failed" }
+                        finally { busy = false }
+                    }
+                }) { Text(stringResource(R.string.debian_check)) }
                 }
                 Text(stringResource(R.string.debian_not_running_yet), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

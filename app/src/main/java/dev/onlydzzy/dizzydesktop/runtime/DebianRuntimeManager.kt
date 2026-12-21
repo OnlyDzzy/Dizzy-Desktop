@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 data class DebianRuntimeStatus(val installed: Boolean, val sizeBytes: Long)
+data class WaylandSessionStatus(val prepared: Boolean, val socketPath: String?)
 internal class RuntimeIntegrityException(message: String) : IOException(message)
 private const val DIGEST = "9ecb652be573c707bd41b8b97f2597c2edd52a5ca421b966f5c8fc8a118ba6ed"
 private const val SIZE = 30_284_291L
@@ -23,6 +24,7 @@ private const val REPO = "library/debian"
 
 class DebianRuntimeManager(private val context: Context) {
     private val rootfs = File(context.filesDir, "linux/debian/rootfs")
+    private val waylandRuntime = File(context.cacheDir, "dizzy-wayland")
     fun status() = DebianRuntimeStatus(File(rootfs, ".dizzy-debian-installed").isFile, rootfs.walkTopDown().filter { it.isFile }.sumOf { it.length() })
 
     suspend fun install(progress: suspend (Int) -> Unit): DebianRuntimeStatus = withContext(Dispatchers.IO) {
@@ -73,6 +75,18 @@ class DebianRuntimeManager(private val context: Context) {
 
     suspend fun remove() = withContext(Dispatchers.IO) { if (rootfs.exists()) rootfs.deleteRecursively() }
 
+    suspend fun prepareWayland(): WaylandSessionStatus = withContext(Dispatchers.IO) {
+        check(status().installed) { "Debian is not installed" }
+        waylandRuntime.mkdirs()
+        val socket = File(waylandRuntime, "wayland-0")
+        WaylandSessionStatus(prepared = waylandRuntime.isDirectory, socketPath = socket.absolutePath)
+    }
+
+    fun waylandStatus(): WaylandSessionStatus {
+        val socket = File(waylandRuntime, "wayland-0")
+        return WaylandSessionStatus(waylandRuntime.isDirectory, socket.takeIf { it.exists() }?.absolutePath)
+    }
+
     suspend fun runCommand(command: List<String>): String = withContext(Dispatchers.IO) {
         check(status().installed) { "Debian is not installed" }
         val proot = File(context.applicationInfo.nativeLibraryDir, "libdizzyproot.so")
@@ -89,6 +103,8 @@ class DebianRuntimeManager(private val context: Context) {
             environment()["PROOT_TMP_DIR"] = temp.absolutePath
             environment()["PROOT_NO_SECCOMP"] = "1"
             environment()["PROOT_LOADER"] = File(context.applicationInfo.nativeLibraryDir, "libproot_loader.so").absolutePath
+            environment()["XDG_RUNTIME_DIR"] = "/tmp"
+            environment()["WAYLAND_DISPLAY"] = "wayland-0"
         }.redirectErrorStream(true).start()
         if (!process.waitFor(15, TimeUnit.SECONDS)) {
             process.destroyForcibly()

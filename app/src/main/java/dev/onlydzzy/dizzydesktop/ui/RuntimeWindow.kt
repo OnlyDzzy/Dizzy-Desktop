@@ -25,6 +25,7 @@ internal fun RuntimeWindow(modifier: Modifier, onClose: () -> Unit) {
     var progress by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var commandOutput by remember { mutableStateOf<String?>(null) }
+    var wayland by remember { mutableStateOf(manager.waylandStatus()) }
     Surface(modifier, shape = CutCornerShape(topEnd = 16.dp, bottomStart = 16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)) {
         Column(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -37,6 +38,13 @@ internal fun RuntimeWindow(modifier: Modifier, onClose: () -> Unit) {
                 Text(stringResource(R.string.debian_runtime_title), style = MaterialTheme.typography.titleLarge)
                 Text(stringResource(R.string.debian_runtime_description))
                 Text(if (status.installed) stringResource(R.string.debian_installed, status.sizeBytes / 1_048_576) else stringResource(R.string.debian_not_installed))
+                Text(stringResource(R.string.wayland_title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.wayland_description))
+                Text(
+                    if (wayland.prepared) stringResource(R.string.wayland_prepared, wayland.socketPath ?: "wayland-0")
+                    else stringResource(R.string.wayland_not_prepared),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (busy) LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             commandOutput?.let {
@@ -65,6 +73,15 @@ internal fun RuntimeWindow(modifier: Modifier, onClose: () -> Unit) {
                         finally { busy = false }
                     }
                 }) { Text(stringResource(R.string.debian_check)) }
+                OutlinedButton(enabled = !busy && status.installed, onClick = {
+                    busy = true
+                    error = null
+                    scope.launch {
+                        try { wayland = manager.prepareWayland() }
+                        catch (failure: Exception) { error = failure.message ?: "Wayland session preparation failed" }
+                        finally { busy = false }
+                    }
+                }) { Text(stringResource(R.string.wayland_prepare)) }
                 }
                 Text(stringResource(R.string.debian_not_running_yet), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

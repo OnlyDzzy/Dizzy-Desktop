@@ -15,6 +15,11 @@
     <string name="debian_not_running_yet">Установка образа и проверка запуска Debian доступны отдельно. Режим Linux-рабочего стола пока в разработке.</string>
     <string name="debian_check">Проверить Linux</string>
     <string name="debian_command_result">Результат команды uname</string>
+    <string name="wayland_title">Wayland compositor</string>
+    <string name="wayland_description">Графический мост Linux-приложений к окну Dizzy. Compositor подключается следующим этапом.</string>
+    <string name="wayland_prepare">Подготовить графическую сессию</string>
+    <string name="wayland_prepared">Сессия Wayland подготовлена · %1$s</string>
+    <string name="wayland_not_prepared">Графическая сессия ещё не подготовлена</string>
     <string name="loading">Чтение параметров устройства…</string>
     <string name="read_failed">Не удалось прочитать параметры устройства.</string>
     <string name="android_version">Android %1$s · API %2$d</string>

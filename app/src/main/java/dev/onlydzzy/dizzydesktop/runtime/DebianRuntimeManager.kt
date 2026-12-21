@@ -82,11 +82,10 @@ class DebianRuntimeManager(private val context: Context) {
             proot.absolutePath,
             "-0",
             "-R", rootfs.absolutePath,
-            "/usr/bin/env",
-            "HOME=/root",
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             *command.toTypedArray(),
         ).apply {
+            environment()["HOME"] = "/root"
+            environment()["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             environment()["PROOT_TMP_DIR"] = temp.absolutePath
         }.redirectErrorStream(true).start()
         if (!process.waitFor(15, TimeUnit.SECONDS)) {
@@ -121,15 +120,24 @@ class DebianRuntimeManager(private val context: Context) {
                 val base = destination.toPath().normalize()
                 check(target.toPath().normalize().startsWith(base)) { "Archive path escapes rootfs" }
                 when (type) {
-                    '5' -> { target.mkdirs(); Os.chmod(target.path, mode) }
-                    '2', '1' -> {
+                    '5' -> { target.mkdirs(); Os.chmod(target.path, mode and 0xFFF) }
+                    '2' -> {
                         target.parentFile?.mkdirs()
                         Os.symlink(text(header, 157, 100), target.path)
+                    }
+                    '1' -> {
+                        target.parentFile?.mkdirs()
+                        val linkTarget = File(destination, text(header, 157, 100))
+                        if (linkTarget.exists()) {
+                            Os.link(linkTarget.path, target.path)
+                        } else {
+                            Os.symlink(text(header, 157, 100), target.path)
+                        }
                     }
                     else -> {
                         target.parentFile?.mkdirs()
                         target.outputStream().use { copy(input, it, size) }
-                        Os.chmod(target.path, mode)
+                        Os.chmod(target.path, mode and 0xFFF)
                     }
                 }
                 skip(input, (512 - size % 512) % 512)

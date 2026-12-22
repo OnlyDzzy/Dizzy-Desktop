@@ -29,26 +29,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun DizzyWorkspace(activity: dev.onlydzzy.dizzydesktop.MainActivity) {
-    val stack = remember { WindowStack() }
+internal fun DizzyWorkspace(stack: WindowStack = remember { WindowStack() }, remote: Boolean = false, register: (((Boolean) -> Unit)?) -> Unit) {
     var menu by rememberSaveable { mutableStateOf(true) }
     var search by rememberSaveable { mutableStateOf("") }
     var welcome by rememberSaveable { mutableStateOf(false) }
 
-    DisposableEffect(activity, stack) {
-        activity.switchWindow = { reverse ->
+    DisposableEffect(stack) {
+        register { reverse ->
             menu = false
             stack.cycle(reverse)
         }
-        onDispose { activity.switchWindow = null }
+        onDispose { register(null) }
     }
     val context = LocalContext.current
     val manager = remember { DebianRuntimeManager(context.applicationContext) }
     var apps by remember { mutableStateOf(emptyMap<String,List<String>>()) }
     var russian by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(menu, stack.tasks.size) { apps = withContext(Dispatchers.IO) { manager.desktopApps() } }
-    BackHandler(enabled = stack.active != null) { stack.active?.minimized = true }
-    BackHandler(enabled = menu) { menu = false }
+    if (!remote) BackHandler(enabled = stack.active != null) { stack.active?.minimized = true }
+    if (!remote) BackHandler(enabled = menu) { menu = false }
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Box {
@@ -70,7 +69,7 @@ fun DizzyWorkspace(activity: dev.onlydzzy.dizzydesktop.MainActivity) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     fun launchItem(name: String) {
                         val target = if (name != "Устройство" && !manager.installed()) "Debian" else name
-                        stack.open(target, apps[target])
+                        stack.open(target, if (target == "Firefox ESR") null else apps[target])
                         menu = false
                         search = ""
                     }

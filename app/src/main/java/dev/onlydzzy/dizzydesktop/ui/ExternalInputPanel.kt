@@ -1,34 +1,98 @@
 package dev.onlydzzy.dizzydesktop.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import dev.onlydzzy.dizzydesktop.MonitorDesktop
 
 @Composable
-internal fun ExternalInputPanel() {
-    val activity = LocalContext.current as? dev.onlydzzy.dizzydesktop.MainActivity ?: return
+internal fun ExternalInputPanel(session: MonitorDesktop, exit: () -> Unit) {
     var text by remember { mutableStateOf("") }
-    Surface(Modifier.fillMaxSize().padding(12.dp), color = Color(0xee160f24)) {
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Управление внешним экраном", style = MaterialTheme.typography.titleLarge)
-            Text("Телефон работает как тачпад и клавиатура", color = Color(0xff53f9de))
-            Box(Modifier.fillMaxWidth().weight(1f).background(Color(0xff241735)).pointerInput(Unit) {
-                detectTapGestures(onTap = { activity.externalInput?.invoke("click") }, onLongPress = { activity.externalInput?.invoke("right-click") })
-            }) { Text("Касание — левый клик\nДолгое касание — правый клик", Modifier.padding(24.dp), color = Color.White) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { activity.externalInput?.invoke("key ESC") }) { Text("Esc") }
-                Button(onClick = { activity.externalInput?.invoke("key TAB") }) { Text("Tab") }
-                Button(onClick = { activity.externalInput?.invoke("key ENTER") }) { Text("Enter") }
+    var error by remember { mutableStateOf(false) }
+    var held by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    fun submit() {
+        error = text.isNotEmpty() && !session.type(text)
+        if (!error) text = ""
+        focus.clearFocus()
+    }
+    BackHandler { exit() }
+    DisposableEffect(session) { onDispose { session.release(cancel = true) } }
+    val accent = Color(0xff53f9de)
+    Surface(Modifier.fillMaxSize(), color = Color(0xff160f24)) {
+        Column(Modifier.safeDrawingPadding().padding(horizontal = 12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = exit) { Text("На телефон", color = accent) }
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                    TextButton(onClick = { session.switch?.invoke(false) }) { Text("Окна") }
+                    for ((label, code) in listOf("Esc" to KeyEvent.KEYCODE_ESCAPE, "Tab" to KeyEvent.KEYCODE_TAB,
+                        "Enter" to KeyEvent.KEYCODE_ENTER, "⌫" to KeyEvent.KEYCODE_DEL,
+                        "←" to KeyEvent.KEYCODE_DPAD_LEFT, "↑" to KeyEvent.KEYCODE_DPAD_UP,
+                        "↓" to KeyEvent.KEYCODE_DPAD_DOWN, "→" to KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                        TextButton(onClick = { session.key(code) }) { Text(label) }
+                    }
+                }
             }
-            BasicTextField(text, { text = it; activity.externalInput?.invoke("text $it") }, Modifier.fillMaxWidth().background(Color(0xff241735)).padding(14.dp))
+            Box(Modifier.fillMaxWidth().weight(1f)
+                .background(Color(0xff241735), RoundedCornerShape(16.dp))
+                .border(1.dp, if (held) accent else Color(0xff884e9a), RoundedCornerShape(16.dp))
+                .pointerInput(session) {
+                    awaitEachGesture {
+                        val first = awaitFirstDown()
+                        first.consume()
+                        var multi = false
+                        var moved = false
+                        var distance = 0f
+                        do {
+                            val event = awaitPointerEvent()
+                            multi = multi || event.changes.size > 1
+                            val delta = event.calculatePan()
+                            distance += delta.getDistance()
+                            if (distance > viewConfiguration.touchSlop) moved = true
+                            if (moved) {
+                                if (multi) session.scroll(delta.y / 40.dp.toPx())
+                                else session.move(delta.x, delta.y)
+                            }
+                            event.changes.forEach { it.consume() }
+                        } while (event.changes.any { it.pressed })
+                        val duration = currentEvent.changes.first().uptimeMillis - first.uptimeMillis
+                        if (!moved && !held) session.click(multi || duration >= viewConfiguration.longPressTimeoutMillis)
+                    }
+                }, contentAlignment = Alignment.Center) {
+                Text(when {
+                    error -> "Выберите поле ввода на мониторе"
+                    held -> "Перетаскивание включено"
+                    else -> "Тачпад  ·  Два пальца для прокрутки  ·  Долгое касание для ПКМ"
+                }, color = accent)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(text, { text = it; error = false },
+                    Modifier.weight(1f).onFocusChanged { session.editing = it.isFocused },
+                    placeholder = { Text("Текст для монитора") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }))
+                TextButton(onClick = { submit() }) { Text("Ввести") }
+                TextButton(onClick = {
+                    if (held) session.release() else session.press()
+                    held = !held
+                }) { Text(if (held) "Отпустить" else "Зажать") }
+                TextButton(onClick = { session.click(true) }, enabled = !held) { Text("ПКМ") }
+            }
         }
     }
 }

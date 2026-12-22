@@ -13,8 +13,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.onlydzzy.dizzydesktop.R
 import dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeManager
+import dev.onlydzzy.dizzydesktop.runtime.DebianApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 private fun StepRow(number: Int, active: Int, label: String) {
@@ -45,6 +47,11 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var packageName by remember { mutableStateOf("") }
     var installStep by remember { mutableIntStateOf(if (manager.installed()) 3 else 1) }
     var installMessage by remember { mutableStateOf<String?>(null) }
+    var apps by remember { mutableStateOf(emptyList<DebianApp>()) }
+    var appCategory by remember { mutableStateOf("Все") }
+    var showApps by remember { mutableStateOf(false) }
+    var showFiles by remember { mutableStateOf(false) }
+    LaunchedEffect(status.installed, showApps) { if (status.installed) apps = withContext(kotlinx.coroutines.Dispatchers.IO) { manager.desktopApplications() } }
     var framePresented by remember { mutableStateOf(false) }
     var keyboard by remember { mutableStateOf<(Boolean) -> Unit>({}) }
     Surface(modifier, shape = CutCornerShape(topEnd = 16.dp, bottomStart = 16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)) {
@@ -85,6 +92,27 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 }
             } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.debian_runtime_title), style = MaterialTheme.typography.titleLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(showApps, { showApps = true; showFiles = false }, label = { Text("Приложения") })
+                    FilterChip(showFiles, { showFiles = true; showApps = false }, label = { Text("Файлы") })
+                }
+                if (showApps && status.installed) {
+                    val categories = listOf("Все") + apps.map { it.category }.distinct().sorted()
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        categories.forEach { category -> FilterChip(appCategory == category, { appCategory = category }, label = { Text(category) }) }
+                    }
+                    apps.filter { appCategory == "Все" || it.category == appCategory }.forEach { app ->
+                        ListItem(headlineContent = { Text(app.name) }, supportingContent = { Text(app.category) },
+                            trailingContent = { TextButton(enabled = !busy, onClick = {
+                                busy = true
+                                scope.launch { try { manager.removePackage(app.id) { installMessage = it }; apps = manager.desktopApplications() } catch (e: Exception) { error = e.message } finally { busy = false } }
+                            }) { Text("Удалить") } })
+                    }
+                }
+                if (showFiles && status.installed) {
+                    Text("/home/dizzy", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.secondary)
+                    manager.profileFiles().forEach { file -> ListItem(headlineContent = { Text(if (file.directory) "▣ ${file.name}" else file.name) }, supportingContent = { if (!file.directory) Text("${file.size} байт") }) }
+                }
                 if (!status.installed) {
                     Text("Dizzy Desktop Shell", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.secondary)
                     StepRow(1, installStep, "Подготовить Debian ARM64")

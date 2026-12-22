@@ -16,6 +16,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 data class DebianRuntimeStatus(val installed: Boolean, val sizeBytes: Long)
+data class DebianApp(val id: String, val name: String, val exec: List<String>, val category: String, val packageName: String?)
+data class DizzyFile(val name: String, val directory: Boolean, val size: Long)
 internal class RuntimeIntegrityException(message: String) : IOException(message)
 private const val DIGEST = "9ecb652be573c707bd41b8b97f2597c2edd52a5ca421b966f5c8fc8a118ba6ed"
 private const val SIZE = 30_284_291L
@@ -108,7 +110,7 @@ class DebianRuntimeManager(private val context: Context) {
 
     fun installed() = File(rootfs, ".dizzy-debian-installed").isFile
 
-    fun desktopApps(): Map<String, List<String>> {
+    fun desktopApplications(): List<DebianApp> {
         val entries = File(rootfs, "usr/share/applications").listFiles().orEmpty()
         return entries.filter { it.extension == "desktop" && it.length() < 131072 }.mapNotNull { file ->
             val fields = file.readLines().dropWhile { it.trim() != "[Desktop Entry]" }.drop(1)
@@ -119,8 +121,36 @@ class DebianRuntimeManager(private val context: Context) {
             val tokens = Regex("""(?:[^\s"]+|"[^"]*")+""").findAll(fields["Exec"].orEmpty())
                 .map { it.value.replace("\"", "") }.filterNot { it in listOf("%f","%F","%u","%U","%i") }
                 .map { it.replace("%c",name).replace("%%","%") }.toList()
-            if (tokens.isEmpty()) null else name to tokens
-        }.toMap()
+            if (tokens.isEmpty()) null else DebianApp(file.nameWithoutExtension, name, tokens, category(fields["Categories"]), null)
+        }
+    }
+
+    fun desktopApps(): Map<String, List<String>> = desktopApplications().associate { it.name to it.exec }
+
+    private fun category(value: String?): String = when {
+        value.orEmpty().contains("Network") -> "Интернет"
+        value.orEmpty().contains("Office") -> "Офис"
+        value.orEmpty().contains("Graphics") -> "Графика"
+        value.orEmpty().contains("AudioVideo") -> "Мультимедиа"
+        value.orEmpty().contains("Game") -> "Игры"
+        value.orEmpty().contains("Development") -> "Разработка"
+        else -> "Система"
+    }
+
+    fun profileFiles(relative: String = ""): List<DizzyFile> {
+        ensureProfile()
+        val base = File(userHome, relative).canonicalFile
+        check(base.path.startsWith(userHome.canonicalPath))
+        return base.listFiles().orEmpty().sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })
+            .map { DizzyFile(it.name, it.isDirectory, it.length()) }
+    }
+
+    suspend fun removePackage(name: String, progress: suspend (String) -> Unit = {}) = withContext(Dispatchers.IO) {
+        require(name.matches(Regex("[a-z0-9][a-z0-9+.-]+"))) { "Недопустимое имя пакета" }
+        progress("Удаление $name…")
+        val process = commandBuilder(listOf("/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get", "remove", "-y", name)).start()
+        if (!process.waitFor(10, TimeUnit.MINUTES)) { process.destroyForcibly(); error("Истекло время удаления") }
+        check(process.exitValue() == 0) { "Не удалось удалить $name" }
     }
 
     fun launchDesktop(directory: File, args: List<String>): Process {

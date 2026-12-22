@@ -68,6 +68,7 @@ fun DizzyWorkspace() {
         }
     }
     var runtimeWindow by rememberSaveable { mutableStateOf(true) }
+    var openWindows by rememberSaveable { mutableStateOf(listOf("Firefox ESR")) }
     var expanded by remember { mutableStateOf(false) }
     var windowBounds by rememberSaveable(stateSaver = windowBoundsSaver) {
         mutableStateOf<WindowBounds?>(null)
@@ -114,6 +115,13 @@ fun DizzyWorkspace() {
                                     onClose = { windowOpen = false; runtimeWindow = false },
                                 )
                                 }
+                                openWindows.drop(1).forEachIndexed { index, name ->
+                                    val offset = 28.dp * (index + 1)
+                                    key(name) { RuntimeWindow(initial = name, desktopArgs = apps[name], russian = russian,
+                                        toggleLayout = { russian = !russian }, onExpand = {},
+                                        modifier = Modifier.offset(offset, offset).fillMaxWidth(0.82f).fillMaxHeight(0.76f),
+                                        onClose = { openWindows = openWindows.filterNot { it == name } }) }
+                                }
                             } else DeviceWindow(
                                 modifier = Modifier.offset {
                                     IntOffset(
@@ -158,6 +166,7 @@ fun DizzyWorkspace() {
                                                 selected = name
                                                 runtimeWindow = name != "Устройство"
                                                 windowOpen = true
+                                                if (runtimeWindow && name !in openWindows) openWindows = openWindows + name
                                                 menu = false
                                                 search = ""
                                             }) { Text(name, Modifier.fillMaxWidth(), color = Color.White) }

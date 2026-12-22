@@ -11,6 +11,7 @@ data class DebianPackage(
     val name get() = when (id) {
         "firefox-esr" -> "Firefox ESR"
         "gnome-system-monitor" -> "Системный монитор"
+        "telegram-desktop" -> "Telegram Desktop"
         else -> id
     }
 }
@@ -122,7 +123,7 @@ internal object DebianIndex {
         for ((id, local) in installed) {
             packages[id] = packages[id]?.copy(installed=local.version,protected=local.protected) ?: local
         }
-        val featured = listOf("firefox-esr","gnome-system-monitor","galculator","gimp","vlc","libreoffice")
+        val featured = listOf("firefox-esr","telegram-desktop","gnome-system-monitor","galculator","gimp","vlc","libreoffice")
         val sorted = packages.values.sortedBy { it.id }.toMutableList()
         for (id in featured.asReversed()) packages[id]?.let { sorted.remove(it); sorted.add(0,it) }
         return sorted

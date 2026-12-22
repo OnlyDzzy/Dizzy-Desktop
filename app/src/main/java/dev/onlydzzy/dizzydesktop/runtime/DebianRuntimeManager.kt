@@ -131,6 +131,18 @@ class DebianRuntimeManager(private val context: Context) {
 
     fun desktopApps(): Map<String, List<String>> = desktopApplications().associate { it.name to it.exec }
 
+    private fun ensureBackportsSource() {
+        val directory = File(rootfs, "etc/apt/sources.list.d").apply { mkdirs() }
+        val source = File(directory, "dizzy-backports.sources")
+        val contents = """Types: deb
+URIs: http://deb.debian.org/debian
+Suites: trixie-backports
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
+"""
+        if (!source.exists() || source.readText() != contents) source.writeText(contents)
+    }
+
     private fun indexes() = File(rootfs, "var/lib/apt/lists").listFiles().orEmpty()
         .filter { it.isFile && it.name.endsWith("_binary-arm64_Packages") }
 
@@ -166,7 +178,8 @@ class DebianRuntimeManager(private val context: Context) {
 
     suspend fun packageCatalog(refresh: Boolean = false) = withContext(Dispatchers.IO) {
         aptLock.withLock {
-            if (refresh || indexes().none { it.name.contains("_dists_trixie_main_") }) apt(listOf("update"))
+            ensureBackportsSource()
+            if (refresh || indexes().none { it.name.contains("_dists_trixie_main_") } || indexes().none { it.name.contains("_dists_trixie-backports_") }) apt(listOf("update"))
             DebianIndex.read(indexes(), DebianIndex.installed(rootfs))
         }
     }

@@ -28,23 +28,22 @@ internal fun PackageCatalog(
                 label = { Text("Поиск пакетов") }, placeholder = { Text("Например, htop") })
             TextButton(enabled = !loading && !busy, onClick = onRefresh) { Text("Обновить") }
         }
-        shown.take(2).forEach { item ->
-            val isInstalled = item.id in installed
-            Row(Modifier.fillMaxWidth().height(64.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f)) {
-                    Text(item.name, style = MaterialTheme.typography.titleMedium)
-                    Text(item.description.ifBlank { item.category }, style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            shown.take(2).forEach { item ->
+                val isInstalled = item.id in installed
+                Row(Modifier.weight(1f).height(54.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
+                    if (isInstalled) TextButton(enabled = !busy, onClick = { onRemove(item.id) }) { Text("Удалить") }
+                    else Button(
+                        enabled = !busy,
+                        onClick = { onInstall(item.id) },
+                        modifier = Modifier.width(190.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) { Text("Установить", color = MaterialTheme.colorScheme.onPrimary) }
                 }
-                if (isInstalled) TextButton(enabled = !busy, onClick = { onRemove(item.id) }) { Text("Удалить") }
-                else Button(
-                    enabled = !busy,
-                    onClick = { onInstall(item.id) },
-                    modifier = Modifier.width(190.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) { Text("Установить", color = MaterialTheme.colorScheme.onPrimary) }
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

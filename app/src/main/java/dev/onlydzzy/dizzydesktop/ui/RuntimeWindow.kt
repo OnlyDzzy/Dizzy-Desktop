@@ -16,6 +16,7 @@ import dev.onlydzzy.dizzydesktop.runtime.DebianApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.text.style.TextOverflow
 
 @Composable
 private fun StepRow(number: Int, active: Int, label: String) {
@@ -47,6 +48,9 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var apps by remember { mutableStateOf(emptyList<DebianApp>()) }
     var appCategory by remember { mutableStateOf("Все") }
     var showApps by remember { mutableStateOf(false) }
+    var showCatalog by remember { mutableStateOf(false) }
+    var catalogQuery by remember { mutableStateOf("") }
+    var catalogCategory by remember { mutableStateOf("Все") }
 
     LaunchedEffect(status.installed, showApps) { if (status.installed) apps = withContext(kotlinx.coroutines.Dispatchers.IO) { manager.desktopApplications() } }
     var framePresented by remember { mutableStateOf(false) }
@@ -94,10 +98,31 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
             } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.debian_runtime_title), style = MaterialTheme.typography.titleLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(showApps, { showApps = true }, label = { Text("Приложения") })
+                    FilterChip(showApps && !showCatalog, { showApps = true; showCatalog = false }, label = { Text("Установленные") })
+                    FilterChip(showCatalog, { showApps = true; showCatalog = true }, label = { Text("Каталог") })
                     FilterChip(false, { launchApp("Files") }, label = { Text("Файлы") })
                 }
-                if (showApps && status.installed) {
+                if (showCatalog && status.installed) {
+                    PackageCatalog(catalogQuery, { catalogQuery = it }, catalogCategory, { catalogCategory = it },
+                        apps.map { it.id }.toSet(), busy,
+                        { packageId ->
+                            busy = true; error = null
+                            scope.launch {
+                                try { manager.installPackage(packageId) { installMessage = it }; apps = manager.desktopApplications(); installMessage = "Установлен пакет $packageId" }
+                                catch (e: Exception) { error = e.message ?: "Не удалось установить пакет" }
+                                finally { busy = false }
+                            }
+                        },
+                        { packageId ->
+                            busy = true; error = null
+                            scope.launch {
+                                try { manager.removePackage(packageId) { installMessage = it }; apps = manager.desktopApplications(); installMessage = "Удалён пакет $packageId" }
+                                catch (e: Exception) { error = e.message ?: "Не удалось удалить пакет" }
+                                finally { busy = false }
+                            }
+                        })
+                }
+                if (showApps && !showCatalog && status.installed) {
                     val categories = listOf("Все") + apps.map { it.category }.distinct().sorted()
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         categories.forEach { category -> FilterChip(appCategory == category, { appCategory = category }, label = { Text(category) }) }

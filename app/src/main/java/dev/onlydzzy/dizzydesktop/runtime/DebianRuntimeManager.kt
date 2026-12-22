@@ -224,7 +224,7 @@ class DebianRuntimeManager(private val context: Context) {
     }
 
     private val firefoxDir = File(context.filesDir, "linux/firefox")
-    private fun firefoxCommand(directory: File, prefix: File, args: List<String>): ProcessBuilder {
+    private fun firefoxCommand(directory: File, prefix: File, args: List<String>, profile: File? = null): ProcessBuilder {
         val session = "/tmp/dizzy-runtime"
         val fonts = File(prefix, "usr/share/fonts").absolutePath
         val env = listOf(
@@ -237,13 +237,17 @@ class DebianRuntimeManager(private val context: Context) {
         return commandBuilder(env + args, listOf(
             "-b", "${prefix.absolutePath}:/opt/dizzy", "-b", "${directory.absolutePath}:$session",
             "-b", "${directory.absolutePath}/shm:/dev/shm", "-b", fonts,
+            *(if (profile == null) emptyArray() else arrayOf("-b", "${profile.absolutePath}:/tmp/dizzy-runtime/profile")),
         ), "libfoxproot.so")
     }
 
     @Synchronized
-    internal fun launchFirefox(directory: File): Process {
+    internal fun launchFirefox(directory: File, profileId: String): Process {
         File(directory, "shm").mkdir()
-        val profile = File(directory, "profile").apply { mkdir() }
+        File(directory, "profile").mkdir()
+        require(profileId == "phone" || profileId == "monitor")
+        val profile = File(context.noBackupFilesDir, "firefox/$profileId")
+        check(profile.isDirectory || profile.mkdirs()) { "Не удалось создать профиль Firefox" }
         val marker = File(firefoxDir, ".installed")
         val revision = "153.5.1-1"
         if (!marker.exists() || marker.readText() != revision) {
@@ -275,7 +279,12 @@ class DebianRuntimeManager(private val context: Context) {
             user_pref("browser.aboutwelcome.enabled", false);
             user_pref("browser.startup.homepage_override.mstone", "ignore");
             user_pref("browser.shell.checkDefaultBrowser", false);
-            user_pref("browser.sessionstore.resume_from_crash", false);
+            user_pref("browser.startup.page", 3);
+            user_pref("browser.startup.homepage", "file:///tmp/dizzy-runtime/home.html");
+            user_pref("browser.sessionstore.resume_from_crash", true);
+            user_pref("browser.sessionstore.max_resumed_crashes", -1);
+            user_pref("browser.sessionstore.interval", 2000);
+            user_pref("browser.sessionstore.interval.idle", 5000);
             user_pref("datareporting.healthreport.uploadEnabled", false);
             user_pref("datareporting.policy.dataSubmissionEnabled", false);
             user_pref("security.sandbox.content.read_path_whitelist","$fonts/");
@@ -285,8 +294,8 @@ class DebianRuntimeManager(private val context: Context) {
         }
         return firefoxCommand(directory, firefoxDir, listOf(
             "/opt/dizzy/usr/lib/firefox-esr/firefox-esr", "--no-remote", "--profile",
-            "/tmp/dizzy-runtime/profile", "file:///tmp/dizzy-runtime/home.html",
-        )).redirectOutput(File(directory, "client.log")).start()
+            "/tmp/dizzy-runtime/profile",
+        ), profile).redirectOutput(File(directory, "client.log")).start()
     }
 
     internal fun launchWaylandClient(directory: File): Process {

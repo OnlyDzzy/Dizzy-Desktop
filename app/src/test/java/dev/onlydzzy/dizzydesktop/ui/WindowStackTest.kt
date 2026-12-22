@@ -4,6 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WindowStackTest {
+    @Test fun onlyExplicitFirefoxCloseDisablesRestorationForThatDesktop() {
+        val changes = mutableListOf<Boolean>()
+        val remote = WindowStack("monitor") { changes.add(it) }
+        val local = WindowStack()
+        remote.open("Firefox ESR", null)
+        val browser = remote.active!!
+        browser.minimized = true
+        remote.open("Links", null)
+        remote.close(remote.active!!)
+        remote.open("Firefox ESR", null)
+        local.open("Firefox ESR", null)
+        local.close(local.active!!)
+        assertSame(browser, remote.active)
+        assertEquals(listOf(true), changes)
+        remote.close(browser)
+        assertEquals(listOf(true, false), changes)
+    }
+
     @Test fun focusAndRestoreKeepSessionAndGeometry() {
         val stack = WindowStack()
         stack.open("Firefox ESR", null)

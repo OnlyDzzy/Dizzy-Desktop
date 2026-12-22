@@ -32,7 +32,7 @@ internal object WaylandPreview {
 
     suspend fun show(
         target: AtomicReference<Surface?>, firefox: Boolean, desktopArgs: List<String>?,
-        cacheDir: File,
+        cacheDir: File, profileId: String,
         manager: DebianRuntimeManager,
         inputs: Channel<BrowserInput>,
         viewport: java.util.concurrent.atomic.AtomicReference<BrowserInput>,
@@ -49,7 +49,7 @@ internal object WaylandPreview {
                 check(handle != 0L) { "Wayland unavailable" }
                 var client: Process? = null
                 try {
-                    val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs) else if (firefox) manager.launchFirefox(directory) else manager.launchWaylandClient(directory)
+                    val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs) else if (firefox) manager.launchFirefox(directory, profileId) else manager.launchWaylandClient(directory)
                     client = running
                     var attached: Surface? = null
                     var sent: BrowserInput? = null

@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /** One process and compositor per desktop task, independent of Android views. */
-internal class LinuxSession {
+internal class LinuxSession(private val profileId: String) {
     val inputs = Channel<BrowserInput>(256)
     val viewport = AtomicReference<BrowserInput>()
     val popupVisible = AtomicBoolean()
@@ -33,7 +33,7 @@ internal class LinuxSession {
         LinuxService.acquire(context)
         job = CoroutineScope(Dispatchers.Main.immediate).launch {
             try {
-                WaylandPreview.show(target, firefox, args, context.cacheDir, manager, inputs, viewport,
+                WaylandPreview.show(target, firefox, args, context.cacheDir, profileId, manager, inputs, viewport,
                     popupVisible, { text -> withContext(Dispatchers.Main) { observer?.copy?.invoke(text) } },
                     { event -> withContext(Dispatchers.Main) { observer?.action?.invoke(event) } }) {
                     withContext(Dispatchers.Main) {

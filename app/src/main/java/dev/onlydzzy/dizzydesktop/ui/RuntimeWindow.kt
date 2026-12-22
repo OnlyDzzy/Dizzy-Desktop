@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
 import dev.onlydzzy.dizzydesktop.R
 import dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeManager
 import dev.onlydzzy.dizzydesktop.runtime.DebianApp
-import dev.onlydzzy.dizzydesktop.runtime.DebianPackage
+import dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,40 +30,35 @@ private fun StepRow(number: Int, active: Int, label: String) {
 }
 
 @Composable
-internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: List<String>?, russian: Boolean, toggleLayout: () -> Unit, active: Boolean, manager: DebianRuntimeManager, launchApp: (String) -> Unit, exclusive: Boolean, task: DesktopTask, stack: WindowStack) {
+internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: List<String>?, russian: Boolean, toggleLayout: () -> Unit, active: Boolean, manager: DebianRuntimeManager, launchApp: (String) -> Unit, exclusive: Boolean, task: DesktopTask, stack: WindowStack, updateApps: (Map<String,List<String>>) -> Unit) {
     if (initial == "Files") {
         ProfileBrowser(manager)
         return
     }
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf(manager.status()) }
+    var status by remember { mutableStateOf(DebianRuntimeStatus(manager.installed(), 0)) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var commandOutput by remember { mutableStateOf<String?>(null) }
     var waylandOpen by remember { mutableStateOf(manager.installed() && initial !in listOf("Debian", "Files", "Terminal")) }
     val firefox = initial != "Links"
-    var packageName by remember { mutableStateOf("") }
     var installStep by remember { mutableIntStateOf(if (manager.installed()) 3 else 1) }
     var installMessage by remember { mutableStateOf<String?>(null) }
     var apps by remember { mutableStateOf(emptyList<DebianApp>()) }
     var appCategory by remember { mutableStateOf("Все") }
     var showApps by remember { mutableStateOf(false) }
     var showCatalog by remember { mutableStateOf(false) }
-    var catalogQuery by remember { mutableStateOf("") }
-    var catalogCategory by remember { mutableStateOf("Все") }
-    var catalogPackages by remember { mutableStateOf(emptyList<DebianPackage>()) }
-    var catalogLoading by remember { mutableStateOf(false) }
-
-    LaunchedEffect(status.installed, showApps, showCatalog) {
-        if (status.installed) {
+    var refreshApps by remember { mutableIntStateOf(0) }
+    LaunchedEffect(status.installed, refreshApps, showCatalog) {
+        if (initial == "Debian" && status.installed && !showCatalog) {
+            status = withContext(kotlinx.coroutines.Dispatchers.IO) { manager.status() }
+        }
+    }
+    LaunchedEffect(status.installed, showApps, refreshApps) {
+        if (status.installed && showApps) {
             apps = withContext(kotlinx.coroutines.Dispatchers.IO) { manager.desktopApplications() }
-            if (showCatalog && catalogPackages.isEmpty()) {
-                catalogPackages = listOf(
-                    DebianPackage("firefox-esr", "Firefox ESR", "Интернет", "Графический браузер Firefox ESR"),
-                    DebianPackage("gnome-system-monitor", "Системный монитор", "Система", "Мониторинг CPU, памяти и процессов")
-                )
-            }
+            updateApps(apps.associate { it.name to it.exec })
         }
     }
     var framePresented by remember { mutableStateOf(false) }
@@ -108,6 +103,8 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                         }
                     }
                 }
+            } else if (showCatalog && status.installed) {
+                PackageCatalog(manager, { showCatalog = false }, { refreshApps++ })
             } else Column(
                 Modifier
                     .fillMaxSize()
@@ -118,36 +115,8 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 Text(stringResource(R.string.debian_runtime_title), style = MaterialTheme.typography.titleLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(showApps && !showCatalog, { showApps = true; showCatalog = false }, label = { Text("Установленные") })
-                    FilterChip(showCatalog, { showApps = true; showCatalog = true }, label = { Text("Каталог") })
+                    FilterChip(showCatalog,enabled = !busy,onClick = { showApps = true; showCatalog = true }, label = { Text("Каталог") })
                     FilterChip(false, { launchApp("Files") }, label = { Text("Файлы") })
-                }
-                if (showCatalog && status.installed) {
-                    PackageCatalog(catalogPackages, catalogLoading, catalogQuery, { catalogQuery = it }, catalogCategory, { catalogCategory = it },
-                        apps.map { it.id }.toSet(), busy,
-                        { packageId ->
-                            busy = true; error = null
-                            scope.launch {
-                                try { manager.installPackage(packageId) { installMessage = it }; apps = manager.desktopApplications(); installMessage = "Установлен пакет $packageId" }
-                                catch (e: Exception) { error = e.message ?: "Не удалось установить пакет" }
-                                finally { busy = false }
-                            }
-                        },
-                        { packageId ->
-                            busy = true; error = null
-                            scope.launch {
-                                try { manager.removePackage(packageId) { installMessage = it }; apps = manager.desktopApplications(); installMessage = "Удалён пакет $packageId" }
-                                catch (e: Exception) { error = e.message ?: "Не удалось удалить пакет" }
-                                finally { busy = false }
-                            }
-                        },
-                        {
-                            catalogLoading = true
-                            scope.launch {
-                                try { catalogPackages = manager.packageCatalog() }
-                                catch (e: Exception) { error = e.message ?: "Не удалось обновить список" }
-                                finally { catalogLoading = false }
-                            }
-                        })
                 }
                 if (showApps && !showCatalog && status.installed) {
                     val categories = listOf("Все") + apps.map { it.category }.distinct().sorted()
@@ -156,10 +125,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                     }
                     apps.filter { appCategory == "Все" || it.category == appCategory }.forEach { app ->
                         ListItem(headlineContent = { Text(app.name) }, supportingContent = { Text(app.category) },
-                            trailingContent = { TextButton(enabled = !busy, onClick = {
-                                busy = true
-                                scope.launch { try { manager.removePackage(app.id) { installMessage = it }; apps = manager.desktopApplications() } catch (e: Exception) { error = e.message } finally { busy = false } }
-                            }) { Text("Удалить") } })
+                            trailingContent = { TextButton(onClick = { launchApp(app.name) }) { Text("Открыть") } })
                     }
                 }
                 if (!status.installed) {
@@ -171,25 +137,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 }
                 if (status.installed) StepRow(3, 3, "Профиль Dizzy готов · /home/dizzy")
                 installMessage?.let { Text(it, color = MaterialTheme.colorScheme.secondary) }
-                Text(if (status.installed) stringResource(R.string.debian_installed, status.sizeBytes / 1_048_576) else stringResource(R.string.debian_not_installed))
-                if (status.installed) {
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        OutlinedTextField(packageName, { packageName = it }, Modifier.weight(1f), singleLine = true,
-                            label = { Text("Пакет Debian") }, placeholder = { Text("Например, galculator") })
-                        TextButton(enabled = !busy && packageName.isNotBlank(), onClick = {
-                            busy = true
-                            error = null
-                            scope.launch {
-                                try {
-                                    manager.installPackage(packageName.trim()) { installMessage = it }
-                                    commandOutput = "Пакет установлен"
-                                    packageName = ""
-                                } catch (e: Exception) { error = e.message }
-                                finally { busy = false }
-                            }
-                        }) { Text("Установить") }
-                    }
-                }
+                if (!status.installed || status.sizeBytes > 0) Text(if (status.installed) stringResource(R.string.debian_installed, status.sizeBytes / 1_048_576) else stringResource(R.string.debian_not_installed))
                 if (busy) LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

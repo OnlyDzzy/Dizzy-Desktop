@@ -1,6 +1,7 @@
 package dev.onlydzzy.dizzydesktop.runtime
 
 import android.content.Context
+import kotlinx.coroutines.sync.withLock
 import android.system.Os
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -16,7 +17,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 data class DebianRuntimeStatus(val installed: Boolean, val sizeBytes: Long)
-data class DebianPackage(val id: String, val name: String, val category: String, val description: String)
+private val aptLock = kotlinx.coroutines.sync.Mutex()
 data class DebianApp(val id: String, val name: String, val exec: List<String>, val category: String, val packageName: String?)
 data class DizzyFile(val name: String, val directory: Boolean, val size: Long)
 internal class RuntimeIntegrityException(message: String) : IOException(message)
@@ -27,7 +28,6 @@ private const val REPO = "library/debian"
 class DebianRuntimeManager(private val context: Context) {
     private val rootfs = File(context.filesDir, "linux/debian/rootfs")
     private val userHome = File(context.filesDir, "linux/profile/home/dizzy")
-    private val catalogDir = File(context.filesDir, "linux/catalog")
     private val profileMarker = File(userHome, ".dizzy-profile")
     fun profileReady() = profileMarker.isFile
     fun ensureProfile() {
@@ -35,7 +35,7 @@ class DebianRuntimeManager(private val context: Context) {
         listOf("Downloads", "Documents", "Pictures", "Videos", "Desktop", ".config", ".local/share").forEach { File(userHome, it).mkdirs() }
         if (!profileMarker.exists()) profileMarker.writeText("Dizzy user profile\n")
     }
-    fun status() = DebianRuntimeStatus(File(rootfs, ".dizzy-debian-installed").isFile, rootfs.walkTopDown().filter { it.isFile }.sumOf { it.length() })
+    fun status() = DebianRuntimeStatus(File(rootfs, ".dizzy-debian-installed").isFile, rootfs.walkTopDown().onEnter { !java.nio.file.Files.isSymbolicLink(it.toPath()) }.filter { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) }.sumOf { it.length() })
 
     suspend fun install(progress: suspend (Int) -> Unit): DebianRuntimeStatus = withContext(Dispatchers.IO) {
         val parent = rootfs.parentFile!!
@@ -126,42 +126,105 @@ class DebianRuntimeManager(private val context: Context) {
                 .map { it.replace("%c",name).replace("%%","%") }.toList()
             if (tokens.isEmpty()) null else DebianApp(file.nameWithoutExtension, name, tokens, category(fields["Categories"]), null)
         }.toMutableList()
-        if (File(firefoxDir, ".catalog-installed").isFile && result.none { it.id == "firefox-esr" }) {
-            result += DebianApp("firefox-esr", "Firefox ESR", listOf("firefox-esr"), "Интернет", "firefox-esr")
-        }
-        if (File(catalogDir, "gnome-system-monitor.installed").isFile && result.none { it.id == "gnome-system-monitor" }) {
-            result += DebianApp("gnome-system-monitor", "Системный монитор", listOf("system-monitor"), "Система", "gnome-system-monitor")
-        }
         return result
     }
 
     fun desktopApps(): Map<String, List<String>> = desktopApplications().associate { it.name to it.exec }
 
-    suspend fun packageCatalog(limit: Int = 3000): List<DebianPackage> = withContext(Dispatchers.IO) {
-        val featured = listOf(
-            DebianPackage("firefox-esr", "Firefox ESR", "Интернет", "Графический браузер Firefox ESR"),
-            DebianPackage("gnome-system-monitor", "Системный монитор", "Система", "Мониторинг CPU, памяти и процессов")
-        )
-        val search = ""
-        val packages = search.lineSequence().map(String::trim).mapNotNull { line ->
-            val id = line.substringBefore(" - ").trim()
-            if (!id.matches(Regex("[a-z0-9][a-z0-9+.-]+"))) null
-            else DebianPackage(id, id, packageCategory(id), line.substringAfter(" - ", ""))
-        }.distinctBy { it.id }.take(limit).toList()
-        val essentials = listOf("curl", "wget", "nano", "vim", "python3", "git")
-            .filter { id -> packages.none { it.id == id } }
-            .map { id -> DebianPackage(id, id, packageCategory(id), "Пакет Debian ARM64") }
-        (featured + packages.filterNot { item -> featured.any { it.id == item.id } } + essentials).take(limit)
+    private fun indexes() = File(rootfs, "var/lib/apt/lists").listFiles().orEmpty()
+        .filter { it.isFile && it.name.endsWith("_binary-arm64_Packages") }
+
+    private fun apt(args: List<String>, online: Boolean = true): String {
+        val temp = File(context.cacheDir,"apt-tmp").apply { mkdirs() }
+        val hosts = File(temp,"hosts")
+        if (online) {
+            val addresses = java.net.InetAddress.getAllByName("deb.debian.org")
+            hosts.writeText("127.0.0.1 localhost\n" + addresses.joinToString("\n") { "${it.hostAddress} deb.debian.org" } + "\n")
+        }
+        val mounts = mutableListOf("--link2symlink","-b", "${temp.absolutePath}:/tmp")
+        if (online) mounts.addAll(listOf("-b","${hosts.absolutePath}:/etc/hosts"))
+        val log = File.createTempFile("apt-", ".log",context.cacheDir)
+        try {
+            val process = commandBuilder(listOf("/usr/bin/env","LC_ALL=C","DEBIAN_FRONTEND=noninteractive",
+                "/usr/bin/apt-get","-o","APT::Sandbox::User=root","-o","Acquire::GzipIndexes=false",
+                "-o","Acquire::Languages=none","-o","Acquire::EnableSrvRecords=false",
+                "-o","APT::Update::Error-Mode=any","-o","Acquire::Retries=1",
+                "-o","Acquire::http::Timeout=30") + args, mounts, "libfoxproot.so")
+                .redirectOutput(log).start()
+            if (!process.waitFor(15,TimeUnit.MINUTES)) {
+                process.destroyForcibly()
+                error("Истекло время операции APT")
+            }
+            val result = log.readText()
+            check(process.exitValue() == 0) {
+                result.lines().filter { it.startsWith("E:") || it.contains("error",true) }
+                    .takeLast(3).joinToString(" ").ifBlank { result.trim().takeLast(450) }.take(600)
+            }
+            return result
+        } finally { log.delete() }
     }
 
-    private fun packageCategory(id: String): String = when {
-        id.contains("firefox") || id.contains("browser") || id.contains("curl") -> "Интернет"
-        id.contains("gimp") || id.contains("image") || id.contains("draw") -> "Графика"
-        id.contains("vlc") || id.contains("audio") || id.contains("video") -> "Мультимедиа"
-        id.contains("game") || id == "0ad" -> "Игры"
-        id.contains("dev") || id.contains("gcc") || id.contains("python") -> "Разработка"
-        id.contains("office") || id.contains("calc") || id.contains("writer") -> "Офис"
-        else -> "Система"
+    suspend fun packageCatalog(refresh: Boolean = false) = withContext(Dispatchers.IO) {
+        aptLock.withLock {
+            if (refresh || indexes().none { it.name.contains("_dists_trixie_main_") }) apt(listOf("update"))
+            DebianIndex.read(indexes(), DebianIndex.installed(rootfs))
+        }
+    }
+
+    suspend fun removePackage(name: String, progress: suspend (String) -> Unit = {}) = withContext(Dispatchers.IO) {
+        require(DebianIndex.valid(name))
+        aptLock.withLock {
+            val local = DebianIndex.installed(rootfs)[name] ?: error("Пакет не установлен")
+            check(!local.protected) { "Системный пакет защищён" }
+            progress("Проверка зависимостей…")
+            val plan = apt(listOf("--simulate","remove",name),false)
+            val removed = plan.lineSequence().filter { it.startsWith("Remv ") }.map { it.split(' ')[1] }.toList()
+            check(removed == listOf(name)) { "Удаление затрагивает другие пакеты. Операция отменена." }
+            progress("Удаление $name…")
+            apt(listOf("remove","-y",name),false)
+            check(name !in DebianIndex.installed(rootfs)) { "Пакет остался установлен" }
+        }
+    }
+
+    private fun installOptions(name: String): List<String> {
+        require(DebianIndex.valid(name) && !name.endsWith("-")) { "Проверьте имя пакета Debian" }
+        val options = listOf("install","--no-remove","--no-install-recommends","-y","--")
+        val plan = apt(listOf("--simulate") + options + name, false)
+        val dependencies = plan.lineSequence().filter { it.startsWith("Inst ") }.map { it.split(' ')[1] }.toSet()
+        // GTK needs fonts and a D-Bus session provider. PRoot has no systemd login session.
+        val extras = buildList {
+            if ("dbus-user-session" in dependencies && "systemd-sysv" in dependencies && name != "dbus-user-session")
+                add("dbus-x11")
+            if (dependencies.any { it.startsWith("libgtk-") }) add("fonts-dejavu-core")
+        }
+        return options + extras + name
+    }
+
+    suspend fun previewInstall(name: String) = withContext(Dispatchers.IO) {
+        aptLock.withLock {
+            val plan = apt(listOf("--print-uris") + installOptions(name), false)
+            val download = plan.lineSequence().firstOrNull { it.startsWith("Need to get ") }
+                ?.removePrefix("Need to get ")?.substringBefore(" of archives") ?: "0 Б"
+            val space = plan.lineSequence().firstOrNull { it.startsWith("After this operation, ") }
+                ?.removePrefix("After this operation, ")?.substringBefore(" of ") ?: "—"
+            "Загрузка $download · На диске $space"
+        }
+    }
+
+    suspend fun installPackage(name: String, progress: (suspend (String) -> Unit)? = null) = withContext(Dispatchers.IO) {
+        aptLock.withLock {
+            if (indexes().isEmpty()) {
+                progress?.invoke("Обновление списка пакетов…")
+                apt(listOf("update"))
+            }
+            progress?.invoke("Проверка зависимостей $name…")
+            val options = installOptions(name)
+            progress?.invoke("Установка $name и зависимостей…")
+            val previous = DebianIndex.installed(rootfs)[name]?.version
+            apt(options)
+            val actual = DebianIndex.installed(rootfs)[name]?.version
+            check(actual != null && (previous == null || DebianIndex.compare(actual, previous) > 0)) { "Установка не подтверждена dpkg" }
+        }
     }
 
     private fun category(value: String?): String = when {
@@ -176,51 +239,12 @@ class DebianRuntimeManager(private val context: Context) {
 
     internal val files = ProfileStorage(userHome)
 
-    suspend fun removePackage(name: String, progress: suspend (String) -> Unit = {}) = withContext(Dispatchers.IO) {
-        require(name.matches(Regex("[a-z0-9][a-z0-9+.-]+"))) { "Недопустимое имя пакета" }
-        progress("Удаление $name…")
-        val process = commandBuilder(listOf("/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get", "remove", "-y", name)).start()
-        if (!process.waitFor(10, TimeUnit.MINUTES)) { process.destroyForcibly(); error("Истекло время удаления") }
-        check(process.exitValue() == 0) { "Не удалось удалить $name" }
-    }
-
     fun launchDesktop(directory: File, args: List<String>): Process {
         File(directory, "shm").mkdir()
-        return commandBuilder(listOf("/usr/bin/env", "GDK_BACKEND=wayland", "QT_QPA_PLATFORM=wayland",
+        return commandBuilder(listOf("/usr/bin/env", "GDK_BACKEND=wayland", "QT_QPA_PLATFORM=wayland", "GSETTINGS_BACKEND=memory", "NO_AT_BRIDGE=1",
             "XDG_RUNTIME_DIR=/tmp/dizzy-runtime", "WAYLAND_DISPLAY=wayland-0") + args,
             listOf("-b", "${directory.absolutePath}:/tmp/dizzy-runtime", "-b", "${directory.absolutePath}/shm:/dev/shm"),
             "libfoxproot.so").redirectOutput(File(directory, "client.log")).start()
-    }
-
-    suspend fun installPackage(name: String, progress: (suspend (String) -> Unit)? = null) = withContext(Dispatchers.IO) {
-        require(name.matches(Regex("[a-z0-9][a-z0-9+.-]+"))) { "Проверьте имя пакета Debian" }
-        if (name == "firefox-esr") {
-            progress?.invoke("Подключение встроенного Firefox ESR…")
-            firefoxDir.mkdirs()
-            File(firefoxDir, ".catalog-installed").writeText("embedded-firefox-esr")
-            return@withContext
-        }
-        if (name == "gnome-system-monitor") {
-            progress?.invoke("Подключение системного монитора Dizzy…")
-            catalogDir.mkdirs()
-            File(catalogDir, "gnome-system-monitor.installed").writeText("dizzy-system-monitor")
-            return@withContext
-        }
-        val log = File.createTempFile("apt-", ".log", context.cacheDir)
-        try {
-            val commands = listOf(listOf("update"), listOf("install","--no-install-recommends","-y",name))
-            for ((index, args) in commands.withIndex()) {
-                progress?.invoke(if (index == 0) "Обновление списка пакетов…" else "Установка $name…")
-                val process = commandBuilder(listOf("/usr/bin/env","DEBIAN_FRONTEND=noninteractive",
-                    "/usr/bin/apt-get","-o","APT::Sandbox::User=root") + args)
-                    .redirectOutput(log).start()
-                if (!process.waitFor(10, TimeUnit.MINUTES)) {
-                    process.destroyForcibly()
-                    error("Истекло время установки")
-                }
-                check(process.exitValue() == 0) { log.readLines().takeLast(3).joinToString(" ") }
-            }
-        } finally { log.delete() }
     }
 
     private val firefoxDir = File(context.filesDir, "linux/firefox")

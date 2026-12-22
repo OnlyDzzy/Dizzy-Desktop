@@ -23,6 +23,14 @@ private const val REPO = "library/debian"
 
 class DebianRuntimeManager(private val context: Context) {
     private val rootfs = File(context.filesDir, "linux/debian/rootfs")
+    private val userHome = File(context.filesDir, "linux/profile/home/dizzy")
+    private val profileMarker = File(userHome, ".dizzy-profile")
+    fun profileReady() = profileMarker.isFile
+    fun ensureProfile() {
+        userHome.mkdirs()
+        listOf("Downloads", "Documents", "Pictures", "Videos", "Desktop", ".config", ".local/share").forEach { File(userHome, it).mkdirs() }
+        if (!profileMarker.exists()) profileMarker.writeText("Dizzy user profile\n")
+    }
     fun status() = DebianRuntimeStatus(File(rootfs, ".dizzy-debian-installed").isFile, rootfs.walkTopDown().filter { it.isFile }.sumOf { it.length() })
 
     suspend fun install(progress: suspend (Int) -> Unit): DebianRuntimeStatus = withContext(Dispatchers.IO) {
@@ -76,6 +84,7 @@ class DebianRuntimeManager(private val context: Context) {
 
     private fun commandBuilder(command: List<String>, bindings: List<String> = emptyList(), binary: String = "libdizzyproot.so"): ProcessBuilder {
         check(File(rootfs, ".dizzy-debian-installed").isFile) { "Debian is not installed" }
+        ensureProfile()
         val proot = File(context.applicationInfo.nativeLibraryDir, binary)
         check(proot.canExecute()) { "Embedded PRoot is unavailable" }
         val temp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
@@ -83,10 +92,13 @@ class DebianRuntimeManager(private val context: Context) {
             proot.absolutePath,
             "-0",
             "-R", rootfs.absolutePath,
+            "-b", "${userHome.absolutePath}:/root",
             *bindings.toTypedArray(),
             *command.toTypedArray(),
         ).apply {
             environment()["HOME"] = "/root"
+            environment()["USER"] = "dizzy"
+            environment()["LOGNAME"] = "dizzy"
             environment()["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             environment()["PROOT_TMP_DIR"] = temp.absolutePath
             environment()["PROOT_NO_SECCOMP"] = "1"
@@ -119,11 +131,13 @@ class DebianRuntimeManager(private val context: Context) {
             "libfoxproot.so").redirectOutput(File(directory, "client.log")).start()
     }
 
-    suspend fun installPackage(name: String) = withContext(Dispatchers.IO) {
+    suspend fun installPackage(name: String, progress: (suspend (String) -> Unit)? = null) = withContext(Dispatchers.IO) {
         require(name.matches(Regex("[a-z0-9][a-z0-9+.-]+"))) { "Проверьте имя пакета Debian" }
         val log = File.createTempFile("apt-", ".log", context.cacheDir)
         try {
-            for (args in listOf(listOf("update"), listOf("install","--no-install-recommends","-y",name))) {
+            val commands = listOf(listOf("update"), listOf("install","--no-install-recommends","-y",name))
+            for ((index, args) in commands.withIndex()) {
+                progress?.invoke(if (index == 0) "Обновление списка пакетов…" else "Установка $name…")
                 val process = commandBuilder(listOf("/usr/bin/env","DEBIAN_FRONTEND=noninteractive",
                     "/usr/bin/apt-get","-o","APT::Sandbox::User=root") + args)
                     .redirectOutput(log).start()

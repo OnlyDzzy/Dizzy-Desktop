@@ -17,6 +17,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
+private fun StepRow(number: Int, active: Int, label: String) {
+    val color = when {
+        number < active -> MaterialTheme.colorScheme.primary
+        number == active -> MaterialTheme.colorScheme.secondary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Text("$number  $label", color = color, style = MaterialTheme.typography.labelLarge)
+}
+
+@Composable
 internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: List<String>?, russian: Boolean, toggleLayout: () -> Unit, onExpand: (Boolean) -> Unit, onClose: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val manager = remember { DebianRuntimeManager(context) }
@@ -33,6 +43,8 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
         onDispose { onExpand(false) }
     }
     var packageName by remember { mutableStateOf("") }
+    var installStep by remember { mutableIntStateOf(if (manager.installed()) 3 else 1) }
+    var installMessage by remember { mutableStateOf<String?>(null) }
     var framePresented by remember { mutableStateOf(false) }
     var keyboard by remember { mutableStateOf<(Boolean) -> Unit>({}) }
     Surface(modifier, shape = CutCornerShape(topEnd = 16.dp, bottomStart = 16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)) {
@@ -73,7 +85,15 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 }
             } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.debian_runtime_title), style = MaterialTheme.typography.titleLarge)
-                if (!status.installed) Text(stringResource(R.string.debian_runtime_description))
+                if (!status.installed) {
+                    Text("Dizzy Desktop Shell", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.secondary)
+                    StepRow(1, installStep, "Подготовить Debian ARM64")
+                    StepRow(2, installStep, "Распаковать системную среду")
+                    StepRow(3, installStep, "Создать профиль пользователя")
+                    Text(stringResource(R.string.debian_runtime_description))
+                }
+                if (status.installed) StepRow(3, 3, "Профиль Dizzy готов · /home/dizzy")
+                installMessage?.let { Text(it, color = MaterialTheme.colorScheme.secondary) }
                 Text(if (status.installed) stringResource(R.string.debian_installed, status.sizeBytes / 1_048_576) else stringResource(R.string.debian_not_installed))
                 if (status.installed) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -84,7 +104,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                             error = null
                             scope.launch {
                                 try {
-                                    manager.installPackage(packageName.trim())
+                                    manager.installPackage(packageName.trim()) { installMessage = it }
                                     commandOutput = "Пакет установлен"
                                     packageName = ""
                                 } catch (e: Exception) { error = e.message }
@@ -99,7 +119,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                     Button(enabled = !busy, onClick = {
                         busy = true; progress = 0; error = null
                         scope.launch {
-                            try { status = manager.install { progress = it } }
+                            try { installStep = 2; status = manager.install { progress = it }; manager.ensureProfile(); installStep = 3; installMessage = "Профиль Dizzy создан" }
                             catch (cancelled: CancellationException) { throw cancelled }
                             catch (failure: Exception) { error = failure.message ?: "Debian installation failed" }
                             finally { busy = false }

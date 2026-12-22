@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 data class DebianRuntimeStatus(val installed: Boolean, val sizeBytes: Long)
+data class DebianPackage(val id: String, val name: String, val category: String, val description: String)
 data class DebianApp(val id: String, val name: String, val exec: List<String>, val category: String, val packageName: String?)
 data class DizzyFile(val name: String, val directory: Boolean, val size: Long)
 internal class RuntimeIntegrityException(message: String) : IOException(message)
@@ -113,7 +114,7 @@ class DebianRuntimeManager(private val context: Context) {
 
     fun desktopApplications(): List<DebianApp> {
         val entries = File(rootfs, "usr/share/applications").listFiles().orEmpty()
-        return entries.filter { it.extension == "desktop" && it.length() < 131072 }.mapNotNull { file ->
+        val result = entries.filter { it.extension == "desktop" && it.length() < 131072 }.mapNotNull { file ->
             val fields = file.readLines().dropWhile { it.trim() != "[Desktop Entry]" }.drop(1)
                 .takeWhile { !it.startsWith("[") }.filter { '=' in it }
                 .associate { it.substringBefore('=') to it.substringAfter('=') }
@@ -123,10 +124,41 @@ class DebianRuntimeManager(private val context: Context) {
                 .map { it.value.replace("\"", "") }.filterNot { it in listOf("%f","%F","%u","%U","%i") }
                 .map { it.replace("%c",name).replace("%%","%") }.toList()
             if (tokens.isEmpty()) null else DebianApp(file.nameWithoutExtension, name, tokens, category(fields["Categories"]), null)
+        }.toMutableList()
+        if (File(firefoxDir, ".catalog-installed").isFile && result.none { it.id == "firefox-esr" }) {
+            result += DebianApp("firefox-esr", "Firefox ESR", listOf("firefox-esr"), "Интернет", "firefox-esr")
         }
+        return result
     }
 
     fun desktopApps(): Map<String, List<String>> = desktopApplications().associate { it.name to it.exec }
+
+    suspend fun packageCatalog(limit: Int = 3000): List<DebianPackage> = withContext(Dispatchers.IO) {
+        val featured = listOf(
+            DebianPackage("firefox-esr", "Firefox ESR", "Интернет", "Графический браузер Firefox ESR"),
+            DebianPackage("gnome-system-monitor", "Системный монитор", "Система", "Мониторинг CPU, памяти и процессов")
+        )
+        val search = ""
+        val packages = search.lineSequence().map(String::trim).mapNotNull { line ->
+            val id = line.substringBefore(" - ").trim()
+            if (!id.matches(Regex("[a-z0-9][a-z0-9+.-]+"))) null
+            else DebianPackage(id, id, packageCategory(id), line.substringAfter(" - ", ""))
+        }.distinctBy { it.id }.take(limit).toList()
+        val essentials = listOf("curl", "wget", "nano", "vim", "python3", "git")
+            .filter { id -> packages.none { it.id == id } }
+            .map { id -> DebianPackage(id, id, packageCategory(id), "Пакет Debian ARM64") }
+        (featured + packages.filterNot { item -> featured.any { it.id == item.id } } + essentials).take(limit)
+    }
+
+    private fun packageCategory(id: String): String = when {
+        id.contains("firefox") || id.contains("browser") || id.contains("curl") -> "Интернет"
+        id.contains("gimp") || id.contains("image") || id.contains("draw") -> "Графика"
+        id.contains("vlc") || id.contains("audio") || id.contains("video") -> "Мультимедиа"
+        id.contains("game") || id == "0ad" -> "Игры"
+        id.contains("dev") || id.contains("gcc") || id.contains("python") -> "Разработка"
+        id.contains("office") || id.contains("calc") || id.contains("writer") -> "Офис"
+        else -> "Система"
+    }
 
     private fun category(value: String?): String = when {
         value.orEmpty().contains("Network") -> "Интернет"
@@ -158,6 +190,12 @@ class DebianRuntimeManager(private val context: Context) {
 
     suspend fun installPackage(name: String, progress: (suspend (String) -> Unit)? = null) = withContext(Dispatchers.IO) {
         require(name.matches(Regex("[a-z0-9][a-z0-9+.-]+"))) { "Проверьте имя пакета Debian" }
+        if (name == "firefox-esr") {
+            progress?.invoke("Подключение встроенного Firefox ESR…")
+            firefoxDir.mkdirs()
+            File(firefoxDir, ".catalog-installed").writeText("embedded-firefox-esr")
+            return@withContext
+        }
         val log = File.createTempFile("apt-", ".log", context.cacheDir)
         try {
             val commands = listOf(listOf("update"), listOf("install","--no-install-recommends","-y",name))
@@ -263,9 +301,9 @@ class DebianRuntimeManager(private val context: Context) {
         }.redirectOutput(File(directory, "client.log")).start()
     }
 
-    suspend fun runCommand(command: List<String>): String = withContext(Dispatchers.IO) {
+    suspend fun runCommand(command: List<String>, timeoutSeconds: Long = 120): String = withContext(Dispatchers.IO) {
         val process = commandBuilder(command).start()
-        if (!process.waitFor(15, TimeUnit.SECONDS)) {
+        if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             error("Linux command timed out")
         }

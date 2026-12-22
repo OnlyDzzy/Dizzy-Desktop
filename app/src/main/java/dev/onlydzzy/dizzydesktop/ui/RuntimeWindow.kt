@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import dev.onlydzzy.dizzydesktop.R
 import dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeManager
 import dev.onlydzzy.dizzydesktop.runtime.DebianApp
+import dev.onlydzzy.dizzydesktop.runtime.DebianPackage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,8 +52,20 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var showCatalog by remember { mutableStateOf(false) }
     var catalogQuery by remember { mutableStateOf("") }
     var catalogCategory by remember { mutableStateOf("Все") }
+    var catalogPackages by remember { mutableStateOf(emptyList<DebianPackage>()) }
+    var catalogLoading by remember { mutableStateOf(false) }
 
-    LaunchedEffect(status.installed, showApps) { if (status.installed) apps = withContext(kotlinx.coroutines.Dispatchers.IO) { manager.desktopApplications() } }
+    LaunchedEffect(status.installed, showApps, showCatalog) {
+        if (status.installed) {
+            apps = withContext(kotlinx.coroutines.Dispatchers.IO) { manager.desktopApplications() }
+            if (showCatalog && catalogPackages.isEmpty()) {
+                catalogPackages = listOf(
+                    DebianPackage("firefox-esr", "Firefox ESR", "Интернет", "Графический браузер Firefox ESR"),
+                    DebianPackage("gnome-system-monitor", "Системный монитор", "Система", "Мониторинг CPU, памяти и процессов")
+                )
+            }
+        }
+    }
     var framePresented by remember { mutableStateOf(false) }
     var keyboard by remember { mutableStateOf<(Boolean) -> Unit>({}) }
     Surface(modifier, color = Color(0xff160f24)) {
@@ -95,7 +108,13 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                         }
                     }
                 }
-            } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            } else Column(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (showCatalog) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text(stringResource(R.string.debian_runtime_title), style = MaterialTheme.typography.titleLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(showApps && !showCatalog, { showApps = true; showCatalog = false }, label = { Text("Установленные") })
@@ -103,7 +122,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                     FilterChip(false, { launchApp("Files") }, label = { Text("Файлы") })
                 }
                 if (showCatalog && status.installed) {
-                    PackageCatalog(catalogQuery, { catalogQuery = it }, catalogCategory, { catalogCategory = it },
+                    PackageCatalog(catalogPackages, catalogLoading, catalogQuery, { catalogQuery = it }, catalogCategory, { catalogCategory = it },
                         apps.map { it.id }.toSet(), busy,
                         { packageId ->
                             busy = true; error = null
@@ -119,6 +138,14 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                                 try { manager.removePackage(packageId) { installMessage = it }; apps = manager.desktopApplications(); installMessage = "Удалён пакет $packageId" }
                                 catch (e: Exception) { error = e.message ?: "Не удалось удалить пакет" }
                                 finally { busy = false }
+                            }
+                        },
+                        {
+                            catalogLoading = true
+                            scope.launch {
+                                try { catalogPackages = manager.packageCatalog() }
+                                catch (e: Exception) { error = e.message ?: "Не удалось обновить список" }
+                                finally { catalogLoading = false }
                             }
                         })
                 }

@@ -4,6 +4,39 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WindowStackTest {
+    @Test fun transferPreservesProcessAndAvoidsProfileCollision() {
+        val phone = WindowStack()
+        val monitor = WindowStack("monitor")
+        phone.peer = monitor
+        monitor.peer = phone
+        monitor.space = 3
+        phone.open("Firefox ESR", null)
+        val browser = phone.active!!
+        val session = browser.session
+        assertTrue(phone.move(browser, monitor))
+        assertTrue(phone.tasks.isEmpty())
+        assertSame(session, monitor.active!!.session)
+        assertEquals(3, browser.space)
+        phone.open("Firefox ESR", null)
+        assertNotEquals(browser.profileId, phone.active!!.profileId)
+        assertFalse(monitor.move(browser, phone))
+        assertSame(browser, monitor.active)
+    }
+
+    @Test fun cyclingOnlyVisitsCurrentSpace() {
+        val stack = WindowStack()
+        stack.open("Files", null)
+        val files = stack.active
+        stack.space = 2
+        assertNull(stack.active)
+        stack.open("Links", null)
+        stack.cycle()
+        assertEquals("Links", stack.active!!.name)
+        stack.open("Files", null)
+        assertEquals(1, stack.space)
+        assertSame(files, stack.active)
+    }
+
     @Test fun onlyExplicitFirefoxCloseDisablesRestorationForThatDesktop() {
         val changes = mutableListOf<Boolean>()
         val remote = WindowStack("monitor") { changes.add(it) }

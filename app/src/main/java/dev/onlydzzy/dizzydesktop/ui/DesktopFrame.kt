@@ -19,12 +19,14 @@ import androidx.compose.ui.unit.*
 @Composable
 internal fun DesktopFrame(task: DesktopTask, stack: WindowStack, w: Float, h: Float,
                           active: Boolean, focus: () -> Unit, content: @Composable () -> Unit) {
+    val hidden = task.minimized || task.space != stack.space
     val frame = task.frame(w,h)
     val density = LocalDensity.current.density
     val currentFocus by rememberUpdatedState(focus)
     val accent = if (active) Color(0xff53f9de) else Color(0xff9d75b6)
     val shape = RoundedCornerShape(12.dp)
     val title = when(task.name) {
+        "Устройство" -> "Настройки системы"
         "Files" -> "Файлы"
         "Terminal" -> "Терминал"
         else -> task.name
@@ -40,9 +42,9 @@ internal fun DesktopFrame(task: DesktopTask, stack: WindowStack, w: Float, h: Fl
         }
     }
     Box(Modifier.zIndex(stack.depth(task))
-        .offset(if (task.minimized) (-w-1f).dp else frame.x.dp, frame.y.dp)
+        .offset(if (hidden) (-w-1f).dp else frame.x.dp, frame.y.dp)
         .size(frame.width.dp, frame.height.dp)
-        .then(if (task.minimized) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
+        .then(if (hidden) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
         .clip(shape).background(Color(0xff1a102a)).border(1.dp,accent,shape)
         .pointerInput(task,w,h) {
             awaitEachGesture {

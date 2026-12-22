@@ -105,10 +105,16 @@ internal fun Glyph(id: Int, tint: Color, side: Dp) {
 }
 
 @Composable
-internal fun NeonDock(active: String, running: List<String>, modifier: Modifier, launch: (String)->Unit) {
+internal fun NeonDock(active: String, running: List<String>, space: Int, overview: Boolean, manage: () -> Unit, modifier: Modifier, launch: (String)->Unit) {
     val names = listOf("Terminal","Files","Firefox ESR","Debian","Устройство","Команды")
     val labels = listOf("Терминал","Файлы","Firefox ESR","Debian","Настройки системы","Команды")
     Row(modifier.glass(16).horizontalScroll(rememberScrollState()).padding(horizontal=14.dp)) {
+        Box(Modifier.size(48.dp,54.dp).semantics { contentDescription = "Рабочие столы" }
+            .clickable(onClick = manage), contentAlignment = Alignment.Center) {
+            val tint = if (overview) pink else ice
+            Text(space.toString(), Modifier.border(1.5.dp,tint,RoundedCornerShape(6.dp))
+                .padding(horizontal=10.dp, vertical=2.dp), color=tint,fontSize=16.sp)
+        }
         names.forEachIndexed { i,name ->
             Box(Modifier.size(58.dp,54.dp).semantics { contentDescription=labels[i] }
                 .clickable { launch(name) },contentAlignment=Alignment.Center) {
@@ -354,5 +360,63 @@ private fun Meter(id:Int,label:String,value:String,fraction:Float, large: Boolea
                 Spacer(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(ice))
             }
         }
+    }
+}
+
+@Composable
+internal fun WorkspacePanel(stack: WindowStack, remote: Boolean, modifier: Modifier, close: () -> Unit) {
+    val tint = ice
+    Column(modifier.widthIn(max = 510.dp).fillMaxWidth().glass(16)
+        .verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        @Composable fun button(label: String, selected: Boolean = false, action: () -> Unit) {
+            Box(Modifier.heightIn(min = 36.dp).background(if (selected) Color(0x665c3572) else Color.Transparent,
+                RoundedCornerShape(8.dp)).clickable(onClick = action).padding(horizontal = 10.dp, vertical = 7.dp)) {
+                Text(label, color = if (selected) pink else tint, fontSize = 14.sp)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (remote) "Столы монитора" else "Столы телефона", Modifier.weight(1f),
+                color = lilac, fontSize = 17.sp)
+            button("Готово", action = close)
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            for (n in 1..3) button("Стол $n", stack.space == n) {
+                stack.space = n
+                close()
+            }
+        }
+        val task = stack.active
+        if (task != null) {
+            Text("Перенести · " + when (task.name) {
+                "Files" -> "Файлы"
+                "Terminal" -> "Терминал"
+                else -> task.name
+            }, color = lilac, fontSize = 14.sp)
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                for (n in 1..3) if (n != stack.space) button("На стол $n") {
+                    task.space = n
+                    stack.space = n
+                    stack.raise(task)
+                    close()
+                }
+                stack.destination?.let { to ->
+                    if (to.tasks.none { it.name == task.name }) {
+                        button(if (remote) "На телефон" else "На монитор") {
+                            if (stack.move(task, to)) close()
+                        }
+                    } else Text("Окно уже есть на втором экране", color = pink, fontSize = 13.sp)
+                }
+            }
+        }
+        @Composable fun setting(label: String, value: Int, change: (Int) -> Unit) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.width(160.dp), color = lilac, fontSize = 14.sp)
+                for (v in listOf(75,100,125)) button("$v%", v == value) { change(v) }
+            }
+        }
+        setting("Масштаб интерфейса", stack.scale) { stack.scale = it }
+        setting("Разрешение Linux", stack.resolution) { stack.resolution = it }
     }
 }

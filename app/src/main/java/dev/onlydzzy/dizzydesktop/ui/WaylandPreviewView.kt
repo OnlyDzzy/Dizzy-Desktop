@@ -26,7 +26,7 @@ import dev.onlydzzy.dizzydesktop.R
 
 @Composable
 internal fun WaylandPreviewView(
-    modifier: Modifier, session: LinuxSession, desktopArgs: List<String>? = null, firefox: Boolean, russian: Boolean,
+    modifier: Modifier, session: LinuxSession, resolution: Int, desktopArgs: List<String>? = null, firefox: Boolean, russian: Boolean,
     manager: DebianRuntimeManager, active: Boolean,
     onWindowAction: (Int) -> Unit,
     onReady: ((Boolean) -> Unit) -> Unit,
@@ -35,10 +35,11 @@ internal fun WaylandPreviewView(
 ) {
     val focused by rememberUpdatedState(active)
     val viewport = session.viewport
+    val renderPercent by rememberUpdatedState(resolution)
     fun updateViewport(view: TextureView) {
         if (view.width <= 0 || view.height <= 0) return
         val scale = (view.resources.displayMetrics.density / 1.65f).coerceAtLeast(1f)
-        viewport.set(BrowserInput(if (focused) -2 else -3, view.width / scale, view.height / scale))
+        viewport.set(BrowserInput(if (focused) -2 else -3, view.width / scale * renderPercent / 100f, view.height / scale * renderPercent / 100f))
     }
     val action by rememberUpdatedState(onWindowAction)
     val ru by rememberUpdatedState(russian)

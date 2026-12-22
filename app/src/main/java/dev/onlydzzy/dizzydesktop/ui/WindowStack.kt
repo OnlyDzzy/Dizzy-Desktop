@@ -2,8 +2,9 @@ package dev.onlydzzy.dizzydesktop.ui
 
 import androidx.compose.runtime.*
 
-internal class DesktopTask(val name: String, val args: List<String>?, val slot: Int, profileId: String = "phone") {
+internal class DesktopTask(val name: String, val args: List<String>?, val slot: Int, val profileId: String = "phone") {
     val session by lazy { LinuxSession(profileId) }
+    var space by mutableIntStateOf(1)
     var clientChrome by mutableStateOf(name == "Firefox ESR")
     var bounds by mutableStateOf<WindowBounds?>(null)
     var maximized by mutableStateOf(false)
@@ -19,17 +20,53 @@ internal class DesktopTask(val name: String, val args: List<String>?, val slot: 
 }
 
 internal class WindowStack(
-    private val profileId: String = "phone",
+    val profileId: String = "phone",
     private val browserChanged: (Boolean) -> Unit = {}
 ) {
     // Keep AndroidView composition in creation order. Only the drawing order changes.
     val tasks = mutableStateListOf<DesktopTask>()
     private val order = mutableStateListOf<DesktopTask>()
-    val active get() = order.lastOrNull { !it.minimized }
+    var space by mutableIntStateOf(1)
+    var showMonitor by mutableStateOf(true)
+    var showAssistant by mutableStateOf(true)
+    var keepAwake by mutableStateOf(false)
+    var russian by mutableStateOf(false)
+    var scale by mutableIntStateOf(100)
+    var resolution by mutableIntStateOf(100)
+    var destination by mutableStateOf<WindowStack?>(null)
+    var received by mutableIntStateOf(0)
+    var onReceive: () -> Unit = {}
+    internal var peer: WindowStack? = null
+    val current get() = tasks.filter { it.space == space }
+    val active get() = order.lastOrNull { !it.minimized && it.space == space }
+    fun ordered() = order.toList()
+
+    fun move(task: DesktopTask, to: WindowStack): Boolean {
+        if (task !in tasks || to.tasks.any { it.name == task.name }) return false
+        order.remove(task)
+        tasks.remove(task)
+        task.space = to.space
+        to.tasks.add(task)
+        to.raise(task)
+        to.received++
+        to.onReceive()
+        return true
+    }
+
+    fun restore(task: DesktopTask) {
+        tasks.add(task)
+        order.add(task)
+    }
+
     fun depth(task: DesktopTask) = order.indexOf(task).toFloat()
 
     fun open(name: String, args: List<String>?) {
-        val task = tasks.find { it.name == name } ?: DesktopTask(name,args,tasks.size,profileId).also {
+        // A transferred browser keeps its profile. Never open that profile twice.
+        val other = peer
+        val profile = if (name == "Firefox ESR" && other != null &&
+            other.tasks.any { it.name == name && it.profileId == profileId }) other.profileId else profileId
+        val task = tasks.find { it.name == name } ?: DesktopTask(name,args,tasks.size,profile).also {
+            it.space = space
             tasks.add(it)
             if (name == "Firefox ESR") browserChanged(true)
         }
@@ -37,39 +74,25 @@ internal class WindowStack(
     }
 
     fun raise(task: DesktopTask) {
-        if (active === task || task !in tasks) return
+        if (task !in tasks) return
+        space = task.space
+        if (active === task) return
         task.minimized = false
         order.remove(task)
         order.add(task)
     }
 
     fun cycle(reverse: Boolean = false) {
-        if (tasks.isEmpty()) return
-        val from = tasks.indexOf(active)
-        val index = (from + (if (reverse) -1 else 1) + tasks.size) % tasks.size
-        raise(tasks[index])
+        val candidates = current
+        if (candidates.isEmpty()) return
+        val from = candidates.indexOf(active)
+        val index = (from + (if (reverse) -1 else 1) + candidates.size) % candidates.size
+        raise(candidates[index])
     }
 
     fun close(task: DesktopTask) {
         order.remove(task)
         if (tasks.remove(task) && task.name == "Firefox ESR") browserChanged(false)
         task.session.close()
-    }
-}
-
-internal class DesktopState(app: android.app.Application) : androidx.lifecycle.AndroidViewModel(app) {
-    private val prefs = app.getSharedPreferences("desktops", android.content.Context.MODE_PRIVATE)
-    private fun stack(id: String) = WindowStack(id) { open ->
-        prefs.edit().putBoolean(id, open).apply()
-    }.also {
-        if (prefs.getBoolean(id, false) && dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeManager(getApplication()).installed())
-            it.open("Firefox ESR", null)
-    }
-
-    val local = stack("phone")
-    val remote = stack("monitor")
-
-    override fun onCleared() {
-        (local.tasks + remote.tasks).forEach { it.session.close() }
     }
 }

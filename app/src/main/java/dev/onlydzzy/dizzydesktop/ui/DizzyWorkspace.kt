@@ -30,13 +30,30 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun DizzyWorkspace(stack: WindowStack = remember { WindowStack() }, remote: Boolean = false, register: (((Boolean) -> Unit)?) -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides androidx.compose.ui.unit.Density(
+        density.density * stack.scale / 100f, density.fontScale)) {
+        WorkspaceContent(stack, remote, register)
+    }
+}
+
+@Composable
+private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((Boolean) -> Unit)?) -> Unit) {
+    var overview by remember { mutableStateOf(false) }
     var menu by rememberSaveable { mutableStateOf(stack.tasks.isEmpty()) }
     var search by rememberSaveable { mutableStateOf("") }
     var welcome by rememberSaveable { mutableStateOf(false) }
 
+    LaunchedEffect(stack.received) {
+        if (stack.received > 0) {
+            menu = false
+            overview = false
+        }
+    }
     DisposableEffect(stack) {
         register { reverse ->
             menu = false
+            overview = false
             stack.cycle(reverse)
         }
         onDispose { register(null) }
@@ -44,10 +61,15 @@ internal fun DizzyWorkspace(stack: WindowStack = remember { WindowStack() }, rem
     val context = LocalContext.current
     val manager = remember { DebianRuntimeManager(context.applicationContext) }
     var apps by remember { mutableStateOf(emptyMap<String,List<String>>()) }
-    var russian by rememberSaveable { mutableStateOf(false) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(view, stack.keepAwake) {
+        view.keepScreenOn = stack.keepAwake
+        onDispose { view.keepScreenOn = false }
+    }
     LaunchedEffect(menu, stack.tasks.size) { apps = withContext(Dispatchers.IO) { manager.desktopApps() } }
     if (!remote) BackHandler(enabled = stack.active != null) { stack.active?.minimized = true }
     if (!remote) BackHandler(enabled = menu) { menu = false }
+    if (!remote) BackHandler(enabled = overview) { overview = false }
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Box {
@@ -75,30 +97,38 @@ internal fun DizzyWorkspace(stack: WindowStack = remember { WindowStack() }, rem
                     }
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                         if (maxHeight >= 145.dp && maxWidth >= 420.dp) {
-                            LiveMonitor(Modifier.align(Alignment.BottomStart).widthIn(max = maxWidth * 0.27f).padding(start = 12.dp, bottom = 8.dp))
-                            AssistantTab({ menu = !menu }, Modifier.align(Alignment.CenterEnd))
+                            if (stack.showMonitor) LiveMonitor(Modifier.align(Alignment.BottomStart).widthIn(max = maxWidth * 0.27f).padding(start = 12.dp, bottom = 8.dp))
+                            if (stack.showAssistant) AssistantTab({ overview = false; menu = !menu }, Modifier.align(Alignment.CenterEnd))
                         }
                         val w = maxWidth.value
                         val h = maxHeight.value
                         stack.tasks.forEach { task ->
                             key(task) {
-                                val active = stack.active === task && !menu
+                                val active = stack.active === task && !menu && !overview
                                 DesktopFrame(task, stack, w, h, active, { menu = false; stack.raise(task) }) {
                                     if (task.name == "Устройство") {
-                                        DeviceContent()
-                                    } else RuntimeWindow(Modifier.fillMaxSize(), task.name, task.args, russian,
-                                        { russian = !russian }, active, manager, ::launchItem, stack.tasks.size == 1, task, stack)
+                                        DeviceContent(stack) { overview = true }
+                                    } else RuntimeWindow(Modifier.fillMaxSize(), task.name, task.args, stack.russian,
+                                        { stack.russian = !stack.russian }, active, manager, ::launchItem, stack.tasks.size == 1, task, stack)
                                 }
                             }
                         }
-                        if (menu) {
+                        if (overview) {
+                            WorkspacePanel(stack, remote, Modifier.align(Alignment.Center).zIndex(11000f)) {
+                                overview = false
+                            }
+                        } else if (menu) {
                             CommandPanel(search, { search = it }, apps.keys, ::launchItem,
                                 { menu = false }, Modifier.align(Alignment.Center).zIndex(10000f))
                         }
                     }
                     if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
-                        NeonDock(if (menu) "Команды" else stack.active?.name.orEmpty(), stack.tasks.map { it.name },
+                        NeonDock(if (menu) "Команды" else stack.active?.name.orEmpty(), stack.current.map { it.name }, stack.space, overview, {
+                                menu = false
+                                overview = !overview
+                            },
                             Modifier.align(Alignment.CenterHorizontally).padding(bottom = 6.dp)) {
+                            overview = false
                             if (it == "Команды") {
                                 menu = !menu
                                 search = ""
@@ -112,7 +142,7 @@ internal fun DizzyWorkspace(stack: WindowStack = remember { WindowStack() }, rem
 }
 
 @Composable
-private fun DeviceContent() {
+private fun DeviceContent(stack: WindowStack, displaySettings: () -> Unit) {
     val context = LocalContext.current.applicationContext
     var snapshot by remember { mutableStateOf<DeviceSnapshot?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -136,6 +166,34 @@ private fun DeviceContent() {
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Dizzy Desktop ${BuildConfig.VERSION_NAME}")
         UpdateButton()
+        OutlinedButton(onClick = displaySettings) { Text("Рабочие столы и масштаб") }
+        @Composable fun option(label: String, checked: Boolean, change: (Boolean) -> Unit) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f))
+                Switch(checked = checked, onCheckedChange = change)
+            }
+        }
+        option("Виджет системы", stack.showMonitor) { stack.showMonitor = it }
+        option("Помощница Dizzy", stack.showAssistant) { stack.showAssistant = it }
+        option("Русская раскладка Firefox", stack.russian) { stack.russian = it }
+        option("Не выключать экран при работе", stack.keepAwake) { stack.keepAwake = it }
+        val host = androidx.activity.compose.LocalActivity.current
+        val settings = listOf("Звук Android" to android.provider.Settings.ACTION_SOUND_SETTINGS,
+            "Устройства Bluetooth" to android.provider.Settings.ACTION_BLUETOOTH_SETTINGS,
+            "Энергосбережение Android" to android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS)
+        for ((label, action) in settings) {
+            TextButton(onClick = {
+                try {
+                    (host ?: context).startActivity(android.content.Intent(action).apply {
+                        if (host == null) addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                } catch (_: android.content.ActivityNotFoundException) {
+                    android.widget.Toast.makeText(context, "Раздел недоступен", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }) { Text(label) }
+        }
+        HorizontalDivider()
+        Text("Диагностика", style = MaterialTheme.typography.titleLarge)
         TextButton(onClick = { failed=false; refreshing=true; request++ }, enabled = !refreshing) {
             Text(stringResource(R.string.refresh))
         }

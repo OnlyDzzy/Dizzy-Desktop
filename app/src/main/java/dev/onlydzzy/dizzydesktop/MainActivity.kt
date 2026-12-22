@@ -35,6 +35,12 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
     private lateinit var container: FrameLayout
     private var listening = false
 
+    private fun connectWorkspaces(connected: Boolean) {
+        desktops.local.destination = if (connected) desktops.remote else null
+        desktops.remote.destination = if (connected) desktops.local else null
+        desktops.local.onReceive = if (connected) ({ phone = PhoneMode.DESKTOP }) else ({})
+    }
+
     override fun onDisplayAdded(displayId: Int) = updateDisplay()
     override fun onDisplayRemoved(displayId: Int) = updateDisplay()
     override fun onDisplayChanged(displayId: Int) = updateDisplay()
@@ -49,12 +55,13 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
         disconnect()
         if (display == null) return
         val session = MonitorDesktop(this, display, desktops.remote)
-        session.setOnDismissListener { if (monitor === session) monitor = null }
+        session.setOnDismissListener { if (monitor === session) disconnect() }
         try {
             session.show()
             phone = PhoneMode.PAD
             mouseRemote = true
             monitor = session
+            connectWorkspaces(true)
         } catch (e: WindowManager.InvalidDisplayException) {
             session.dismiss()
         }
@@ -63,6 +70,7 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
     private fun disconnect() {
         val old = monitor
         monitor = null
+        if (old != null) connectWorkspaces(false)
         old?.dismiss()
     }
 

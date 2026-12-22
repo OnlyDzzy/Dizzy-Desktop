@@ -39,7 +39,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var progress by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var commandOutput by remember { mutableStateOf<String?>(null) }
-    var waylandOpen by remember { mutableStateOf(manager.installed() && initial != "Debian") }
+    var waylandOpen by remember { mutableStateOf(manager.installed() && initial !in listOf("Debian", "Files", "Terminal")) }
     var firefox by remember { mutableStateOf(initial != "Links") }
     DisposableEffect(waylandOpen, firefox) {
         onExpand(waylandOpen && firefox)
@@ -51,7 +51,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var apps by remember { mutableStateOf(emptyList<DebianApp>()) }
     var appCategory by remember { mutableStateOf("Все") }
     var showApps by remember { mutableStateOf(false) }
-    var showFiles by remember { mutableStateOf(false) }
+    var showFiles by remember { mutableStateOf(initial == "Files") }
     LaunchedEffect(status.installed, showApps) { if (status.installed) apps = withContext(kotlinx.coroutines.Dispatchers.IO) { manager.desktopApplications() } }
     var framePresented by remember { mutableStateOf(false) }
     var keyboard by remember { mutableStateOf<(Boolean) -> Unit>({}) }

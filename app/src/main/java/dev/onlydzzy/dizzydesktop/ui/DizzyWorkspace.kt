@@ -59,38 +59,22 @@ fun DizzyWorkspace() {
     val manager = remember { DebianRuntimeManager(context.applicationContext) }
     var apps by remember { mutableStateOf(emptyMap<String,List<String>>()) }
     var russian by rememberSaveable { mutableStateOf(false) }
-    var clock by remember { mutableStateOf("") }
-    var systemSnapshot by remember { mutableStateOf<DeviceSnapshot?>(null) }
-    LaunchedEffect(Unit) { systemSnapshot = withContext(Dispatchers.IO) { readDeviceSnapshot(context.applicationContext) } }
-    val panel = Color(0xEE160B28)
-    val neonPink = Color(0xFFFF43D0)
-    val neonCyan = Color(0xFF45F4D6)
     LaunchedEffect(menu, selected) { apps = withContext(Dispatchers.IO) { manager.desktopApps() } }
-    LaunchedEffect(Unit) {
-        while (true) {
-            clock = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date())
-            kotlinx.coroutines.delay(1000L * 60 - System.currentTimeMillis() % 60000)
-        }
-    }
     var runtimeWindow by rememberSaveable { mutableStateOf(true) }
-    var openWindows by rememberSaveable { mutableStateOf(listOf("Firefox ESR")) }
+    var openWindows by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var expanded by remember { mutableStateOf(false) }
     var windowBounds by rememberSaveable(stateSaver = windowBoundsSaver) {
         mutableStateOf<WindowBounds?>(null)
     }
     BackHandler(enabled = windowOpen) {
+        expanded = false
         windowOpen = false
     }
     BackHandler(enabled = menu) { menu = false }
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Box {
-            Box(Modifier.fillMaxSize().background(Color(0xFF12091F))) {
-                Canvas(Modifier.fillMaxSize()) {
-                    for (i in 0..10) drawLine(neonPink.copy(alpha = 0.18f), Offset(size.width * i / 10f, 0f), Offset(size.width * (i + 1) / 11f, size.height), 2f)
-                    for (i in 0..8) drawLine(neonCyan.copy(alpha = 0.11f), Offset(0f, size.height * i / 8f), Offset(size.width, size.height * (i + 1) / 9f), 1f)
-                }
-            }
+            CircuitWallpaper()
             if (welcome) {
                 Surface(Modifier.fillMaxSize(), color = Color(0xB80B1020)) {
                     Row(Modifier.fillMaxSize().padding(horizontal = 46.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -106,17 +90,21 @@ fun DizzyWorkspace() {
             }
             if (!welcome) run {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    Surface(Modifier.fillMaxWidth().height(52.dp), color = panel, border = BorderStroke(1.dp, neonPink)) {
-                        Row(Modifier.fillMaxSize().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("//", color = neonPink, style = MaterialTheme.typography.headlineSmall)
-                            Text("Dizzy-Desktop", color = Color.White, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 12.dp))
-                            Spacer(Modifier.weight(1f))
-                            Text("⌁  ◖  ▰  |  $clock", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                    fun launchItem(name: String) {
+                        if (windowOpen && runtimeWindow && selected in apps && selected != name && selected !in openWindows) {
+                            openWindows = openWindows + selected
                         }
+                        selected = name
+                        runtimeWindow = name != "Устройство"
+                        windowOpen = true
+                        menu = false
+                        search = ""
                     }
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
-                        SystemWidget(systemSnapshot, Modifier.align(Alignment.BottomStart).padding(start = 18.dp, bottom = 24.dp))
-                        AssistantWidget(onOpen = { menu = true }, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp))
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        if (maxHeight >= 145.dp && maxWidth >= 420.dp) {
+                            LiveMonitor(Modifier.align(Alignment.BottomStart).widthIn(max = maxWidth * 0.27f).padding(start = 12.dp, bottom = 8.dp))
+                            AssistantTab({ menu = !menu }, Modifier.align(Alignment.CenterEnd))
+                        }
                         if (windowOpen && maxWidth > 0.dp && maxHeight > 0.dp) {
                             val workspaceWidth = maxWidth.value
                             val workspaceHeight = maxHeight.value
@@ -132,10 +120,10 @@ fun DizzyWorkspace() {
                                     modifier = if (expanded) Modifier.fillMaxSize() else Modifier.offset {
                                         IntOffset((bounds.x * density).roundToInt(), (bounds.y * density).roundToInt())
                                     }.size(bounds.width.dp, bounds.height.dp),
-                                    onClose = { windowOpen = false; runtimeWindow = false },
+                                    onClose = { expanded = false; windowOpen = false; runtimeWindow = false },
                                 )
                                 }
-                                openWindows.drop(1).forEachIndexed { index, name ->
+                                openWindows.filter { it != selected }.forEachIndexed { index, name ->
                                     val offset = 28.dp * (index + 1)
                                     key(name) { RuntimeWindow(initial = name, desktopArgs = apps[name], russian = russian,
                                         toggleLayout = { russian = !russian }, onExpand = {},
@@ -166,87 +154,21 @@ fun DizzyWorkspace() {
                             )
                         }
                         if (menu) {
-                            Surface(Modifier.align(Alignment.Center).width(740.dp).fillMaxHeight(0.58f),
-                                shape = RoundedCornerShape(18.dp), color = panel, contentColor = Color.White) {
-                                Column(Modifier.padding(14.dp)) {
-                                    Text(">_  Команды", color = Color.White, style = MaterialTheme.typography.titleLarge)
-                                    OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(top = 12.dp), singleLine = true,
-                                        label = { Text("Поиск приложений") })
-                                    val names = (listOf("Firefox ESR","Links","Debian","Устройство") + apps.keys.sorted()).distinct()
-                                    val matches = names.filter { it.contains(search.trim(), ignoreCase = true) }
-                                    LazyColumn(Modifier.weight(1f)) {
-                                        item { TextButton(onClick = { selected = "Terminal"; menu = false }, modifier = Modifier.fillMaxWidth()) { Text(">_   Открыть терминал   ↵", Modifier.fillMaxWidth()) } }
-                                        item { TextButton(onClick = { selected = "Files"; menu = false }, modifier = Modifier.fillMaxWidth()) { Text("▱   Открыть файлы       →", Modifier.fillMaxWidth()) } }
-                                        item { TextButton(onClick = { selected = "Debian"; windowOpen = true; menu = false }, modifier = Modifier.fillMaxWidth()) { Text("⚙   Настройки системы  →", Modifier.fillMaxWidth()) } }
-                                        item { TextButton(onClick = { menu = false }, modifier = Modifier.fillMaxWidth()) { Text("▦   Запустить приложение →", Modifier.fillMaxWidth()) } }
-                                        items(matches) { name ->
-                                            TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
-                                                selected = name
-                                                runtimeWindow = name != "Устройство"
-                                                windowOpen = true
-                                                if (runtimeWindow && name !in openWindows) openWindows = openWindows + name
-                                                menu = false
-                                                search = ""
-                                            }) { Text(name, Modifier.fillMaxWidth(), color = Color.White) }
-                                        }
-                                        if (matches.isEmpty()) item { Text("Приложения не найдены", Modifier.padding(12.dp)) }
-                                    }
-                                    UpdateButton()
-                                }
-                            }
+                            CommandPanel(search, { search = it }, apps.keys, ::launchItem,
+                                { menu = false }, Modifier.align(Alignment.Center))
                         }
                     }
-                    if (!expanded && WindowInsets.ime.getBottom(LocalDensity.current) == 0) Surface(
-                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        color = panel, contentColor = Color.White,
-                    ) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { selected = "Terminal"; menu = false; runtimeWindow = true; windowOpen = true }) { Text(">_") }
-                            TextButton(onClick = { selected = "Files"; menu = false; runtimeWindow = true; windowOpen = true }) { Text("▱") }
-                            TextButton(onClick = { selected = "Firefox ESR"; menu = false; runtimeWindow = true; windowOpen = true }) { Text("◉") }
-                            TextButton(onClick = { selected = "Debian"; menu = false; runtimeWindow = true; windowOpen = true }) { Text("▤") }
-                            TextButton(onClick = { selected = "Debian"; menu = false; runtimeWindow = true; windowOpen = true }) { Text("⚙") }
-                            TextButton(onClick = { menu = !menu; search = "" }) { Text("▦") }
-                            Spacer(Modifier.weight(1f))
-                            TextButton(onClick = { russian = !russian }) { Text(if (russian) "RU" else "EN") }
-                            Text(clock, style = MaterialTheme.typography.titleSmall)
+                    if (!expanded && WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+                        NeonDock(if (menu) "Команды" else if (windowOpen) selected else "",
+                            Modifier.align(Alignment.CenterHorizontally).padding(bottom = 6.dp)) {
+                            if (it == "Команды") {
+                                menu = !menu
+                                search = ""
+                            } else launchItem(it)
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SystemWidget(snapshot: DeviceSnapshot?, modifier: Modifier) {
-    val cyan = Color(0xFF45F4D6)
-    Surface(modifier.widthIn(max = 300.dp), color = Color(0xEE160B28), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Color(0xFFFF43D0))) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("〽  Система", color = Color.White, style = MaterialTheme.typography.titleMedium)
-            val ram = snapshot?.let { "${gib(it.totalMemoryBytes - it.availableMemoryBytes)} / ${gib(it.totalMemoryBytes)}" } ?: "—"
-            val disk = snapshot?.let { gib(it.availableStorageBytes) } ?: "—"
-            SystemMetric("CPU", snapshot?.availableProcessors?.let { "$it ядер" } ?: "—", 0.32f, cyan)
-            SystemMetric("RAM", ram, 0.29f, cyan)
-            SystemMetric("Диск", disk, 0.33f, cyan)
-        }
-    }
-}
-
-@Composable
-private fun SystemMetric(label: String, value: String, fraction: Float, color: Color) {
-    Text("$label   $value", color = Color.White, style = MaterialTheme.typography.labelLarge)
-    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(), color = color, trackColor = Color(0xFF5C2D73))
-}
-
-@Composable
-private fun AssistantWidget(onOpen: () -> Unit, modifier: Modifier) {
-    Surface(modifier.width(74.dp).height(300.dp), color = Color(0xEE160B28), shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, Color(0xFF45F4D6))) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Image(painterResource(R.drawable.dizzy_mascot), "Dizzy", Modifier.size(66.dp), contentScale = ContentScale.Fit)
-            TextButton(onClick = onOpen) { Text("‹", color = Color(0xFFFF43D0), style = MaterialTheme.typography.headlineLarge) }
-            Text("Помощь", color = Color.White, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -324,6 +246,7 @@ private fun DeviceWindow(
                         .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 48.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    UpdateButton()
                     if (refreshing) Text(stringResource(R.string.loading))
                     if (failed) Text(stringResource(R.string.read_failed), color = colors.error)
                     snapshot?.let { DeviceDetails(it) }

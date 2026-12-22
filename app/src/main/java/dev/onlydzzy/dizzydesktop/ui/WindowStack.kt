@@ -36,6 +36,14 @@ internal class WindowStack {
         order.add(task)
     }
 
+    fun cycle(reverse: Boolean = false) {
+        if (tasks.isEmpty()) return
+        val from = tasks.indexOf(active)
+        val index = if (from < 0) tasks.lastIndex else
+            (from + (if (reverse) -1 else 1) + tasks.size) % tasks.size
+        raise(tasks[index])
+    }
+
     fun close(task: DesktopTask) {
         order.remove(task)
         tasks.remove(task)

@@ -35,6 +35,7 @@ internal object WaylandPreview {
         manager: DebianRuntimeManager,
         inputs: Channel<BrowserInput>,
         viewport: java.util.concurrent.atomic.AtomicReference<BrowserInput>,
+        popupVisible: java.util.concurrent.atomic.AtomicBoolean,
         onCopy: suspend (String) -> Unit,
         onWindowAction: suspend (Int) -> Unit,
         onPresented: suspend () -> Unit,
@@ -51,7 +52,9 @@ internal object WaylandPreview {
                     client = running
                     var sent: BrowserInput? = null
                     suspend fun pump(kind: Int, x: Float, y: Float): Boolean {
-                        val event = dispatch(handle, kind, x, y)
+                        val result = dispatch(handle, kind, x, y)
+                        val event = result and 255
+                        if (event <= 1) popupVisible.set(result and 256 != 0)
                         if (event == 5) onCopy(takeText(handle).orEmpty()) else if (event > 1) onWindowAction(event)
                         return event == 1
                     }

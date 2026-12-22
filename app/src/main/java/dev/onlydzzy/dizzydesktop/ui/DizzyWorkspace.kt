@@ -29,12 +29,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun DizzyWorkspace() {
+fun DizzyWorkspace(activity: dev.onlydzzy.dizzydesktop.MainActivity) {
     val stack = remember { WindowStack() }
     var menu by rememberSaveable { mutableStateOf(true) }
     var search by rememberSaveable { mutableStateOf("") }
     var welcome by rememberSaveable { mutableStateOf(false) }
 
+    DisposableEffect(activity, stack) {
+        activity.switchWindow = { reverse ->
+            menu = false
+            stack.cycle(reverse)
+        }
+        onDispose { activity.switchWindow = null }
+    }
     val context = LocalContext.current
     val manager = remember { DebianRuntimeManager(context.applicationContext) }
     var apps by remember { mutableStateOf(emptyMap<String,List<String>>()) }

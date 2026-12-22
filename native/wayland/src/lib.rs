@@ -31,6 +31,7 @@ struct Session {
 
 struct Compositor {
     window: Window,
+    base: Option<Frame>,
     presented: bool,
     started: std::time::Instant,
     desktop: desktop::Desktop,
@@ -45,6 +46,7 @@ struct Buffer {
     width: usize,
     height: usize,
     stride: usize,
+    alpha: bool,
 }
 
 #[derive(Default)]
@@ -190,6 +192,7 @@ impl Dispatch<wl_shm_pool::WlShmPool, PoolState> for Compositor {
                         width: width as usize,
                         height: height as usize,
                         stride: stride as usize,
+                        alpha: matches!(format, WEnum::Value(wl_shm::Format::Argb8888)),
                     },
                 );
             }
@@ -255,10 +258,22 @@ impl Dispatch<wl_surface::WlSurface, SurfaceState> for Compositor {
                     .filter(|s| configured || s.id() != surface.id());
                 if let Some(buffer) = pending.buffer.take().filter(Resource::is_alive) {
                     if let (Some(data), Some(target)) = (buffer.data::<Buffer>(), target) {
-                        match state.window.present(data) {
-                            Ok(()) => {
-                                state.presented = true;
-                                state.desktop.focus(&target, data.width, data.height);
+                        match Frame::read(data) {
+                            Ok(frame) => {
+                                if let Some(p) = state
+                                    .desktop
+                                    .popups
+                                    .iter_mut()
+                                    .find(|p| p.id == target.id())
+                                {
+                                    if !p.closed {
+                                        p.frame = Some(frame)
+                                    }
+                                } else {
+                                    state.base = Some(frame);
+                                    state.desktop.focus(&target, data.width, data.height);
+                                }
+                                state.desktop.repaint = true;
                             }
                             Err(error) => surface
                                 .post_error(wl_surface::Error::InvalidSize, error.to_string()),
@@ -316,8 +331,13 @@ impl Drop for Window {
         unsafe { ANativeWindow_release(self.0) };
     }
 }
-impl Window {
-    fn present(&self, buffer: &Buffer) -> io::Result<()> {
+struct Frame {
+    width: usize,
+    height: usize,
+    pixels: Vec<u8>,
+}
+impl Frame {
+    fn read(buffer: &Buffer) -> io::Result<Self> {
         let mut frame = vec![0; buffer.width * buffer.height * 4];
         for (y, row) in frame.chunks_exact_mut(buffer.width * 4).enumerate() {
             buffer
@@ -326,10 +346,20 @@ impl Window {
                 .read_exact_at(row, buffer.offset + (y * buffer.stride) as u64)?;
             for pixel in row.chunks_exact_mut(4) {
                 pixel.swap(0, 2);
-                pixel[3] = 255;
+                if !buffer.alpha {
+                    pixel[3] = 255;
+                }
             }
         }
-        // Android stretches the fixed-size demo buffer to fit the SurfaceView.
+        Ok(Self {
+            width: buffer.width,
+            height: buffer.height,
+            pixels: frame,
+        })
+    }
+}
+impl Window {
+    fn present(&self, buffer: &Frame, frame: &[u8]) -> io::Result<()> {
         let geometry = unsafe {
             ANativeWindow_setBuffersGeometry(self.0, buffer.width as i32, buffer.height as i32, 1)
         };
@@ -380,6 +410,7 @@ fn new_session(window: Window, path: &Path) -> Result<Session, Box<dyn std::erro
         socket,
         compositor: Compositor {
             window,
+            base: None,
             presented: false,
             started: std::time::Instant::now(),
             desktop: desktop::Desktop::default(),
@@ -468,13 +499,22 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
             session.compositor.clipboard.copy();
         }
         session.compositor.clipboard.tick(session.compositor.active);
-        if kind >= 0 {
+        if kind >= 0 || kind == -4 {
             session.compositor.desktop.input(
                 kind,
                 tap_x,
                 tap_y,
                 session.compositor.started.elapsed().as_millis() as u32,
             );
+        }
+        let c = &mut session.compositor;
+        if std::mem::take(&mut c.desktop.repaint) {
+            if let Some(base) = &c.base {
+                let mixed = c.desktop.composite(base);
+                c.window
+                    .present(base, mixed.as_deref().unwrap_or(&base.pixels))?;
+                c.presented = true;
+            }
         }
         session.display.flush_clients()?;
         Ok(())
@@ -489,7 +529,13 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
     if action != 0 {
         action
     } else {
-        session.compositor.presented as i32
+        let visible = session
+            .compositor
+            .desktop
+            .popups
+            .iter()
+            .any(|p| !p.closed && p.frame.is_some());
+        session.compositor.presented as i32 | ((visible as i32) << 8)
     }
 }
 

@@ -44,4 +44,21 @@ class WindowStackTest {
         stack.close(links)
         assertTrue(stack.tasks.isEmpty())
     }
+
+    @Test fun cycleWrapsAndRestoresWithoutRecreating() {
+        val stack = WindowStack()
+        stack.cycle()
+        assertNull(stack.active)
+        listOf("Firefox ESR","Links","Files").forEach { stack.open(it,null) }
+        val original = stack.tasks.toList()
+        original.first().minimized = true
+        stack.cycle()
+        assertSame(original.first(), stack.active)
+        stack.cycle()
+        assertSame(original[1], stack.active)
+        stack.cycle(reverse = true)
+        stack.cycle(reverse = true)
+        assertSame(original.last(), stack.active)
+        assertEquals(original,stack.tasks)
+    }
 }

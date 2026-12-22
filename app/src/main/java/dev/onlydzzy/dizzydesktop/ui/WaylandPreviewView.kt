@@ -55,6 +55,7 @@ internal fun WaylandPreviewView(
     val reportPresented by rememberUpdatedState(onPresented)
     val reportFailure by rememberUpdatedState(onFailure)
     AndroidView(modifier = modifier, factory = { context ->
+        val popupVisible = java.util.concurrent.atomic.AtomicBoolean()
         val inputs = Channel<BrowserInput>(256)
         fun key(code: Int) = focused && inputs.trySend(BrowserInput(2 + code)).isSuccess
         val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -143,12 +144,18 @@ internal fun WaylandPreviewView(
             var startY = 0f
             var lastY = 0f
             var popup: PopupWindow? = null
+            fun contextMenu(x: Float, y: Float) {
+                if (focused && view.width > 0 && view.height > 0)
+                    inputs.trySend(BrowserInput(-4, x / view.width, y / view.height))
+            }
+            var secondary = false
+            var popupTouch = false
             val showMenu = Runnable {
                 if (!focused || !view.hasWindowFocus()) return@Runnable
                 menuOpen = true
                 val density = context.resources.displayMetrics.density
                 val width = (248 * density).toInt()
-                val height = (88 * density).toInt()
+                val height = (132 * density).toInt()
                 val panel = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     setBackgroundColor(Color.rgb(38, 17, 56))
@@ -167,18 +174,21 @@ internal fun WaylandPreviewView(
                             textSize = 14f
                             setOnClickListener {
                                 window.dismiss()
-                                if (code != 0) shortcut(code)
+                                if (code == -4) contextMenu(startX, startY)
+                                else if (code == -1) key(1)
+                                else if (code != 0) shortcut(code)
                                 else {
                                     view.requestFocus()
                                     context.getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
                                 }
                             }
-                        }, width / 2, height / 2)
+                        }, width / 2, height / 3)
                     }
                     panel.addView(buttons)
                 }
                 row("Выделить всё" to KeyEvent.KEYCODE_A, "Копировать" to KeyEvent.KEYCODE_C)
                 row("Вставить" to KeyEvent.KEYCODE_V, "Клавиатура" to 0)
+                row("Меню страницы" to -4, "Esc" to -1)
                 val origin = IntArray(2)
                 view.getLocationInWindow(origin)
                 val x = (startX.toInt() - width/2).coerceIn(0, (view.width-width).coerceAtLeast(0))
@@ -193,7 +203,9 @@ internal fun WaylandPreviewView(
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         target.requestFocus()
-                        if (firefox) target.postDelayed(showMenu, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+                        popupTouch = popupVisible.get()
+                        secondary = event.isButtonPressed(MotionEvent.BUTTON_SECONDARY)
+                        if (firefox && !secondary) target.postDelayed(showMenu, android.view.ViewConfiguration.getLongPressTimeout().toLong())
                         startX = event.x
                         startY = event.y
                         lastY = startY
@@ -206,8 +218,12 @@ internal fun WaylandPreviewView(
                     MotionEvent.ACTION_CANCEL -> { target.removeCallbacks(showMenu); return@setOnTouchListener true }
                     MotionEvent.ACTION_UP -> {
                         target.removeCallbacks(showMenu)
+                        if (secondary) {
+                            if (!moved) contextMenu(event.x, event.y)
+                            return@setOnTouchListener true
+                        }
                         target.performClick()
-                        if (!moved && firefox && desktopArgs == null && event.y / context.resources.displayMetrics.density in 22f..54f &&
+                        if (!popupTouch && !moved && firefox && desktopArgs == null && event.y / context.resources.displayMetrics.density in 22f..54f &&
                             event.x in view.width * .19f..view.width * .83f) {
                             context.getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
                         }
@@ -232,7 +248,7 @@ internal fun WaylandPreviewView(
                     val surface = Surface(texture)
                     session = scope.launch {
                         try {
-                            WaylandPreview.show(surface, firefox, desktopArgs, context.cacheDir, manager, inputs, viewport, { text ->
+                            WaylandPreview.show(surface, firefox, desktopArgs, context.cacheDir, manager, inputs, viewport, popupVisible, { text ->
                                 withContext(Dispatchers.Main) {
                                     if (focused && view.isAttachedToWindow) {
                                         if (text.isEmpty()) message("Нет выделенного текста или буфер недоступен")

@@ -7,6 +7,7 @@ use wayland_server::backend::ObjectId;
 use wayland_server::protocol::{wl_keyboard, wl_pointer, wl_seat, wl_surface};
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
+mod popups;
 #[derive(Default)]
 pub(crate) struct Desktop {
     children: HashMap<ObjectId, wl_surface::WlSurface>,
@@ -14,6 +15,9 @@ pub(crate) struct Desktop {
     roles: HashMap<ObjectId, Role>,
     keyboards: Vec<wl_keyboard::WlKeyboard>,
     entered: bool,
+    hover: Option<wl_surface::WlSurface>,
+    pub(super) popups: Vec<popups::Popup>,
+    pub repaint: bool,
     pointers: Vec<wl_pointer::WlPointer>,
     focus: Option<(wl_surface::WlSurface, usize, usize)>,
     serial: u32,
@@ -23,6 +27,8 @@ pub(crate) struct Desktop {
 }
 
 struct Role {
+    surface: wl_surface::WlSurface,
+    geometry: (i32, i32),
     shell: xdg_surface::XdgSurface,
     toplevel: Option<xdg_toplevel::XdgToplevel>,
     pending_serial: Option<u32>,
@@ -66,6 +72,9 @@ impl Desktop {
     }
 
     pub fn update_window(&mut self, width: i32, height: i32, active: bool) {
+        if !active {
+            self.dismiss();
+        }
         self.viewport = Some((width.clamp(320, 2048), height.clamp(180, 1536)));
         if self.inactive == active {
             self.inactive = !active;
@@ -122,6 +131,9 @@ impl Desktop {
 
     pub fn commit(&mut self, surface: &wl_surface::WlSurface, has_buffer: bool) -> bool {
         let serial = self.next_serial();
+        if self.popups.iter().any(|p| p.id == surface.id()) {
+            return self.configure_popup(&surface.id(), serial);
+        }
         let Some(role) = self.roles.get_mut(&surface.id()) else {
             return false;
         };
@@ -219,39 +231,71 @@ impl Desktop {
             }
             return;
         }
+        let target = if x < 0. {
+            (
+                self.hover.clone().unwrap_or_else(|| surface.clone()),
+                0.,
+                0.,
+            )
+        } else {
+            let Some(t) = self.pointer_target(
+                surface.clone(),
+                x as f64 * *w as f64,
+                y as f64 * *h as f64,
+                kind == 1 || kind == -4,
+            ) else {
+                return;
+            };
+            t
+        };
+        let surface = &target.0;
+        let changed = self.hover.as_ref() != Some(surface);
         self.pointers.retain(Resource::is_alive);
         for p in self
             .pointers
             .iter()
             .filter(|p| p.id().same_client_as(&surface.id()))
         {
-            if x < 0.0 {
+            if x < 0. {
                 p.axis(time, wl_pointer::Axis::VerticalScroll, y as f64);
-                if p.version() >= 5 {
-                    p.frame();
+            } else {
+                if changed && self.entered {
+                    if let Some(old) = self.hover.as_ref().filter(|s| s.is_alive()) {
+                        p.leave(serial, old)
+                    }
                 }
-                continue;
-            }
-            let (x, y) = (x as f64 * *w as f64, y as f64 * *h as f64);
-            if !self.entered {
-                p.enter(serial, surface, x, y);
-            }
-            p.motion(time, x, y);
-            if kind == 1 {
-                p.button(press, time, 0x110, wl_pointer::ButtonState::Pressed);
-                p.button(release, time, 0x110, wl_pointer::ButtonState::Released);
+                if !self.entered || changed {
+                    p.enter(serial, surface, target.1, target.2)
+                }
+                p.motion(time, target.1, target.2);
+                if kind == 1 || kind == -4 {
+                    let button = if kind == 1 { 0x110 } else { 0x111 };
+                    p.button(press, time, button, wl_pointer::ButtonState::Pressed);
+                    p.button(release, time, button, wl_pointer::ButtonState::Released);
+                }
             }
             if p.version() >= 5 {
-                p.frame();
+                p.frame()
             }
         }
+        self.hover = Some(target.0);
         self.entered = true;
     }
 
+    fn drop_popup(&mut self, id: &ObjectId) {
+        let n = self.popups.len();
+        self.popups.retain(|p| p.id != *id);
+        self.repaint |= n != self.popups.len();
+        if self.hover.as_ref().is_some_and(|s| s.id() == *id) {
+            self.hover = None;
+            self.entered = false;
+        }
+    }
     pub fn remove(&mut self, id: ObjectId) {
         self.children
             .retain(|child, parent| *child != id && parent.id() != id);
         self.roles.remove(&id);
+        self.drop_popup(&id);
         if self
             .focus
             .as_ref()
@@ -303,6 +347,8 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Compositor {
                 state.desktop.roles.insert(
                     surface.id(),
                     Role {
+                        surface,
+                        geometry: (0, 0),
                         shell,
                         toplevel: None,
                         pending_serial: None,
@@ -312,7 +358,7 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Compositor {
                 );
             }
             xdg_wm_base::Request::CreatePositioner { id } => {
-                init.init(id, ());
+                init.init(id, std::sync::Mutex::new(popups::Position::default()));
             }
             _ => {}
         }
@@ -353,9 +399,18 @@ impl Dispatch<xdg_surface::XdgSurface, ObjectId> for Compositor {
                     );
                 }
             }
-            xdg_surface::Request::GetPopup { id, .. } => {
-                let popup = init.init(id, ());
-                popup.popup_done();
+            xdg_surface::Request::GetPopup {
+                id,
+                parent,
+                positioner,
+            } => {
+                let popup = init.init(id, surface.clone());
+                state.desktop.add_popup(surface, popup, parent, positioner);
+            }
+            xdg_surface::Request::SetWindowGeometry { x, y, .. } => role.geometry = (x, y),
+            xdg_surface::Request::Destroy => {
+                state.desktop.drop_popup(surface);
+                state.desktop.roles.remove(surface);
             }
             _ => {}
         }
@@ -459,8 +514,6 @@ impl Dispatch<wl_seat::WlSeat, ()> for Compositor {
 }
 
 wayland_server::delegate_dispatch!(Compositor: [wl_pointer::WlPointer: ()] => crate::Ignore);
-wayland_server::delegate_dispatch!(Compositor: [xdg_positioner::XdgPositioner: ()] => crate::Ignore);
-wayland_server::delegate_dispatch!(Compositor: [xdg_popup::XdgPopup: ()] => crate::Ignore);
 
 wayland_server::delegate_dispatch!(Compositor: [wl_keyboard::WlKeyboard: ()] => crate::Ignore);
 

@@ -181,17 +181,49 @@ internal fun CommandPanel(query:String, edit:(String)->Unit, apps:Set<String>, l
 
 @Composable
 internal fun AssistantTab(open:()->Unit, modifier:Modifier) {
-    BoxWithConstraints(modifier.width(92.dp).heightIn(max=276.dp).fillMaxHeight().clickable(onClick=open)) {
-        val tabHeight = maxHeight * .67f
-        Box(Modifier.align(Alignment.BottomEnd).width(52.dp).height(tabHeight).glass(22),
-            contentAlignment=Alignment.Center) {
-            Text("Открыть помощника",Modifier.rotate(-90f).layout { measurable,_ ->
-                val p=measurable.measure(Constraints(maxWidth=tabHeight.roundToPx()))
-                layout(p.height,p.width) { p.place((p.height-p.width)/2,(p.width-p.height)/2) }
-            },color=lilac,fontSize=if(tabHeight<145.dp) 10.sp else 13.sp,maxLines=1)
-            Text("‹",Modifier.align(Alignment.CenterStart).padding(start=5.dp),color=pink,fontSize=24.sp)
+    BoxWithConstraints(modifier.heightIn(max = 276.dp).fillMaxHeight()) {
+        // The illustration contains the top corner. Its left rim meets the bottom at x=30.5%.
+        val portrait = minOf(96.dp, maxHeight * .42f)
+        val tabHeight = maxHeight - portrait
+        val compact = tabHeight < 140.dp
+        Column(
+            Modifier.width(portrait).clickable(
+                role = Role.Button, onClickLabel = "Открыть помощника", onClick = open
+            ),
+            horizontalAlignment = Alignment.End
+        ) {
+            Image(painterResource(R.drawable.dizzy_peek), null, Modifier.size(portrait))
+            Box(
+                Modifier.width(portrait * .698f).height(tabHeight).drawBehind {
+                    val radius = 20.dp.toPx()
+                    val outline = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(0f, size.height - radius)
+                        quadraticTo(0f, size.height, radius, size.height)
+                        lineTo(size.width, size.height)
+                    }
+                    val fill = Path().apply {
+                        addPath(outline)
+                        lineTo(size.width, 0f)
+                        close()
+                    }
+                    drawPath(fill, Brush.verticalGradient(listOf(Color(0xff210c2e), Color(0xff15132a))))
+                    drawPath(outline, Brush.verticalGradient(listOf(Color(0xffff00b9), ice)),
+                        style = Stroke(1.dp.toPx()))
+                },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (compact) "Помощь" else "Открыть помощника",
+                    Modifier.rotate(-90f).layout { measurable, _ ->
+                        val p = measurable.measure(Constraints(maxWidth = tabHeight.roundToPx()))
+                        layout(p.height, p.width) { p.place((p.height-p.width)/2, (p.width-p.height)/2) }
+                    },
+                    color = lilac, fontSize = 13.sp, maxLines = 1
+                )
+                Text("‹", Modifier.align(Alignment.CenterStart).padding(start = 5.dp), color = pink, fontSize = 24.sp)
+            }
         }
-        Image(painterResource(R.drawable.dizzy_mascot),"Dizzy",Modifier.align(Alignment.TopEnd).height(maxHeight*.36f).fillMaxWidth())
     }
 }
 

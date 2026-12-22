@@ -32,12 +32,12 @@ internal fun ExternalInputPanel(session: MonitorDesktop, exit: () -> Unit) {
         focus.clearFocus()
     }
     BackHandler { exit() }
-    DisposableEffect(session) { onDispose { session.release(cancel = true) } }
+    DisposableEffect(session) { onDispose { session.editing = false; session.release(cancel = true) } }
     val accent = Color(0xff53f9de)
     Surface(Modifier.fillMaxSize(), color = Color(0xff160f24)) {
         Column(Modifier.safeDrawingPadding().padding(horizontal = 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = exit) { Text("На телефон", color = accent) }
+                TextButton(onClick = exit) { Text("Свернуть", color = accent) }
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
                     TextButton(onClick = { session.switch?.invoke(false) }) { Text("Окна") }
                     for ((label, code) in listOf("Esc" to KeyEvent.KEYCODE_ESCAPE, "Tab" to KeyEvent.KEYCODE_TAB,
@@ -93,6 +93,39 @@ internal fun ExternalInputPanel(session: MonitorDesktop, exit: () -> Unit) {
                 }) { Text(if (held) "Отпустить" else "Зажать") }
                 TextButton(onClick = { session.click(true) }, enabled = !held) { Text("ПКМ") }
             }
+        }
+    }
+}
+
+internal enum class PhoneMode(val label: String) {
+    PAD("Тачпад"), DESKTOP("Рабочий стол"), STATS("Мониторинг")
+}
+
+@Composable
+internal fun PhoneControls(mode: PhoneMode, remote: Boolean, select: (PhoneMode) -> Unit,
+                          toggle: () -> Unit, exit: () -> Unit) {
+    Surface(color = Color(0xff160f24)) {
+        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Horizontal + WindowInsetsSides.Top)).horizontalScroll(rememberScrollState())) {
+            for (option in PhoneMode.entries) {
+                TextButton(onClick = { select(option) }) {
+                    Text(option.label, color = if (option == mode) Color(0xff53f9de) else Color.White)
+                }
+            }
+            TextButton(onClick = toggle) {
+                Text(if (remote) "Мышь → монитор" else "Мышь → телефон", color = Color(0xffff83de))
+            }
+            TextButton(onClick = exit) { Text("Отключить") }
+        }
+    }
+}
+
+@Composable
+internal fun PhoneStats(back: () -> Unit) {
+    BackHandler(onBack = back)
+    Surface(Modifier.fillMaxSize(), color = Color(0xff160f24)) {
+        Box(Modifier.safeDrawingPadding().padding(12.dp), contentAlignment = Alignment.Center) {
+            LiveMonitor(Modifier.widthIn(max = 680.dp), expanded = true)
         }
     }
 }

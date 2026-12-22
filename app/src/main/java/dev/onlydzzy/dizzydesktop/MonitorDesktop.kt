@@ -1,6 +1,7 @@
 package dev.onlydzzy.dizzydesktop
 
 import android.app.Presentation
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.*
@@ -47,7 +48,9 @@ internal class MonitorDesktop(
         }
         root.addView(ComposeView(context).apply {
             setContent {
-                DizzyTheme { DizzyWorkspace(stack, true) { switch = it } }
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides host) {
+                    DizzyTheme { DizzyWorkspace(stack, true) { switch = it } }
+                }
                 Canvas(Modifier.fillMaxSize()) {
                     val p = point
                     val arrow = Path().apply {
@@ -69,6 +72,27 @@ internal class MonitorDesktop(
         if (!isShowing || root.width < 1 || root.height < 1) return
         point = Offset((point.x + dx).coerceIn(0f,root.width-1f), (point.y + dy).coerceIn(0f,root.height-1f))
         motion(if (down == null) MotionEvent.ACTION_HOVER_MOVE else MotionEvent.ACTION_MOVE)
+    }
+
+    fun mouse(event: MotionEvent, captured: Boolean, x: Float = 0f, y: Float = 0f): Boolean {
+        if (!isShowing) return false
+        val action = event.actionMasked
+        if (!captured && action != MotionEvent.ACTION_CANCEL && action != MotionEvent.ACTION_HOVER_EXIT) {
+            move(root.width * x - point.x, root.height * y - point.y)
+        }
+        when (action) {
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_MOVE -> if (captured) {
+                for (i in 0 until event.historySize) move(event.getHistoricalX(i), event.getHistoricalY(i))
+                move(event.x, event.y)
+            }
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_BUTTON_PRESS ->
+                press(event.isButtonPressed(MotionEvent.BUTTON_SECONDARY) ||
+                    event.actionButton == MotionEvent.BUTTON_SECONDARY)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_BUTTON_RELEASE -> release()
+            MotionEvent.ACTION_CANCEL -> release(cancel = true)
+            MotionEvent.ACTION_SCROLL -> scroll(event.getAxisValue(MotionEvent.AXIS_VSCROLL))
+        }
+        return true
     }
 
     fun press(right: Boolean = false) {

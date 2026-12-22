@@ -1,5 +1,9 @@
 package dev.onlydzzy.dizzydesktop.ui
 
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.PowerManager
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -233,10 +237,21 @@ internal fun AssistantTab(open:()->Unit, modifier:Modifier) {
     }
 }
 
-private data class Sample(val cpu: Float?, val ram: Long, val memory: Long, val disk: Long, val capacity: Long)
+private data class Sample(val cpu: Float?, val ram: Long, val memory: Long, val disk: Long, val capacity: Long,
+                          val battery: Float?, val thermal: Int?)
+
+private fun thermalLabel(status: Int?) = when (status) {
+    PowerManager.THERMAL_STATUS_NONE -> "Норма"
+    PowerManager.THERMAL_STATUS_LIGHT -> "Лёгкий нагрев"
+    PowerManager.THERMAL_STATUS_MODERATE -> "Умеренный нагрев"
+    PowerManager.THERMAL_STATUS_SEVERE -> "Сильный нагрев"
+    PowerManager.THERMAL_STATUS_CRITICAL -> "Критический нагрев"
+    PowerManager.THERMAL_STATUS_EMERGENCY, PowerManager.THERMAL_STATUS_SHUTDOWN -> "Перегрев"
+    else -> "Нет данных"
+}
 
 @Composable
-internal fun LiveMonitor(modifier:Modifier) {
+internal fun LiveMonitor(modifier:Modifier, expanded: Boolean = false) {
     val context=LocalContext.current.applicationContext
     var minimized by remember { mutableStateOf(false) }
     var sample by remember { mutableStateOf<Sample?>(null) }
@@ -256,11 +271,47 @@ internal fun LiveMonitor(modifier:Modifier) {
                 val info=android.app.ActivityManager.MemoryInfo()
                 context.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(info)
                 val disk=android.os.StatFs(context.filesDir.path)
-                Sample(usage,info.totalMem-info.availMem,info.totalMem,disk.totalBytes-disk.availableBytes,disk.totalBytes)
+                val battery = if (expanded) context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                    ?.takeUnless { it == Int.MIN_VALUE }?.div(10f) else null
+                val thermal = if (expanded) context.getSystemService(PowerManager::class.java).currentThermalStatus else null
+                Sample(usage,info.totalMem-info.availMem,info.totalMem,disk.totalBytes-disk.availableBytes,
+                    disk.totalBytes, battery, thermal)
             }
             if(usage!=null) history=(history+usage).takeLast(40)
             delay(3000)
         }
+    }
+    if (expanded) {
+        Column(modifier.fillMaxWidth().glass(16).verticalScroll(rememberScrollState()).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            sample?.let { s ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Text("Аккумулятор", color = lilac, fontSize = 14.sp)
+                        Text(s.battery?.let { "%.1f °C".format(it) } ?: "Нет данных", color = ice, fontSize = 24.sp)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Тепловой статус Android", color = lilac, fontSize = 14.sp)
+                        Text(thermalLabel(s.thermal), color = pink, fontSize = 20.sp)
+                    }
+                }
+                fun amount(a:Long,b:Long)="%.1f / %.1f GiB".format(a/1073741824.0,b/1073741824.0)
+                Meter(8,"CPU Dizzy",s.cpu?.let { "%.1f%%".format(it*100) } ?: "—",s.cpu ?: 0f, true)
+                Meter(9,"RAM",amount(s.ram,s.memory),s.ram.toFloat()/s.memory, true)
+                Meter(10,"Диск",amount(s.disk,s.capacity),s.disk.toFloat()/s.capacity, true)
+                Canvas(Modifier.fillMaxWidth().height(32.dp)) {
+                    val peak = history.maxOrNull()?.coerceAtLeast(.02f) ?: 1f
+                    history.zipWithNext().forEachIndexed { i,(a,b) ->
+                        val step = size.width / 39
+                        drawLine(ice, Offset(i*step,size.height*(1-a/peak)),
+                            Offset((i+1)*step,size.height*(1-b/peak)), 2.dp.toPx())
+                    }
+                }
+                Text("CPU Dizzy  ·  последние 2 минуты", color = lilac, fontSize = 12.sp)
+            }
+        }
+        return
     }
     BoxWithConstraints(modifier.widthIn(max=204.dp).fillMaxWidth(1f).heightIn(max=170.dp).glass(14)) {
         Column {
@@ -290,13 +341,14 @@ internal fun LiveMonitor(modifier:Modifier) {
 }
 
 @Composable
-private fun Meter(id:Int,label:String,value:String,fraction:Float) {
-    Row(Modifier.fillMaxWidth().height(31.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
+private fun Meter(id:Int,label:String,value:String,fraction:Float, large: Boolean = false) {
+    val font = if (large) 15.sp else 11.sp
+    Row(Modifier.fillMaxWidth().height(if (large) 36.dp else 31.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
         Glyph(id,ice,18.dp)
         Column(Modifier.padding(start=8.dp)) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                Text(label,color=Color.White,fontSize=11.sp,lineHeight=14.sp)
-                Text(value,color=lilac,fontSize=11.sp,lineHeight=14.sp,maxLines=1)
+                Text(label,color=Color.White,fontSize=font,lineHeight=font * 1.25f)
+                Text(value,color=lilac,fontSize=font,lineHeight=font * 1.25f,maxLines=1)
             }
             Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xff493057))) {
                 Spacer(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(ice))

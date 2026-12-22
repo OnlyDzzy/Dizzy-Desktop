@@ -6,7 +6,8 @@ import android.os.Bundle
 import android.view.*
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.setContent
+import android.widget.FrameLayout
+import androidx.compose.ui.platform.ComposeView
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
@@ -15,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import dev.onlydzzy.dizzydesktop.ui.*
@@ -27,6 +29,10 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
     private var localSwitch: ((Boolean) -> Unit)? = null
     private val remoteWindows = WindowStack()
     private var disabled by mutableStateOf(false)
+    private var phone by mutableStateOf(PhoneMode.PAD)
+    private var mouseRemote by mutableStateOf(true)
+    private val mouseTarget get() = monitor?.takeIf { mouseRemote }
+    private lateinit var container: FrameLayout
     private var listening = false
 
     override fun onDisplayAdded(displayId: Int) = updateDisplay()
@@ -45,6 +51,8 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
         session.setOnDismissListener { if (monitor === session) monitor = null }
         try {
             session.show()
+            phone = PhoneMode.PAD
+            mouseRemote = true
             monitor = session
         } catch (e: WindowManager.InvalidDisplayException) {
             session.dismiss()
@@ -58,7 +66,7 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val remote = monitor
+        val remote = mouseTarget
         if ((event.isAltPressed || event.isCtrlPressed) && event.keyCode == KeyEvent.KEYCODE_TAB) {
             if (event.action == KeyEvent.ACTION_DOWN) (if (remote == null) localSwitch else remote.switch)?.invoke(event.isShiftPressed)
             return true
@@ -71,12 +79,48 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
-        setContent {
+        container = object : FrameLayout(this) {
+            override fun dispatchCapturedPointerEvent(event: MotionEvent): Boolean =
+                mouseTarget?.mouse(event, captured = true) ?: super.dispatchCapturedPointerEvent(event)
+        }
+        container.isFocusableInTouchMode = true
+        container.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        val content = ComposeView(this)
+        container.addView(content)
+        setContentView(container)
+        content.setContent {
             DizzyTheme {
                 val focus = LocalFocusManager.current
-                LaunchedEffect(monitor) { focus.clearFocus(force = true) }
+                val keyboard = LocalSoftwareKeyboardController.current
+                LaunchedEffect(monitor, phone) {
+                    focus.clearFocus(force = true)
+                    keyboard?.hide()
+                    if (monitor != null) container.requestFocus()
+                }
+                LaunchedEffect(monitor, mouseRemote) { syncMouse() }
                 Box(Modifier.fillMaxSize()) {
-                    DizzyWorkspace { localSwitch = it }
+                    val session = monitor
+                    Column(Modifier.fillMaxSize()) {
+                        if (session != null) {
+                            PhoneControls(phone, mouseRemote, { phone = it }, {
+                                session.release(cancel = true)
+                                mouseRemote = !mouseRemote
+                            }) {
+                                disabled = true
+                                disconnect()
+                            }
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            DizzyWorkspace { localSwitch = it }
+                            if (session != null) key(session) {
+                                when (phone) {
+                                    PhoneMode.PAD -> ExternalInputPanel(session) { phone = PhoneMode.DESKTOP }
+                                    PhoneMode.STATS -> PhoneStats { phone = PhoneMode.PAD }
+                                    PhoneMode.DESKTOP -> Unit
+                                }
+                            }
+                        }
+                    }
                     if (disabled) {
                         Button(
                             modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(8.dp),
@@ -87,16 +131,39 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
                         ) { Text("На монитор") }
                     }
                 }
-                monitor?.let { session ->
-                    key(session) { ExternalInputPanel(session) {
-                        disabled = true
-                        disconnect()
-                    } }
-                }
             }
         }
         lifecycleScope.launch { GitHubUpdates.clearObsolete(applicationContext) }
     }
+
+    private fun syncMouse() {
+        if (mouseTarget != null && hasWindowFocus()) {
+            if (!container.hasFocus()) container.requestFocus()
+            container.requestPointerCapture()
+        } else container.releasePointerCapture()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) monitor?.release(cancel = true)
+        if (::container.isInitialized) syncMouse()
+    }
+
+    // Some devices still deliver absolute mouse events when capture is unavailable.
+    private fun forwardMouse(event: MotionEvent): Boolean {
+        val target = mouseTarget ?: return false
+        if (!event.isFromSource(InputDevice.SOURCE_MOUSE) ||
+            event.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE) return false
+        val view = window.decorView
+        if (view.width <= 0 || view.height <= 0) return false
+        return target.mouse(event, false, event.x / view.width, event.y / view.height)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent) =
+        forwardMouse(event) || super.dispatchGenericMotionEvent(event)
+
+    override fun dispatchTouchEvent(event: MotionEvent) =
+        forwardMouse(event) || super.dispatchTouchEvent(event)
 
     override fun onStart() {
         super.onStart()

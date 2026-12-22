@@ -10,3 +10,4 @@ local.properties
 *.keystore
 *.so
 !app/src/main/jniLibs/**/*.so
+/native/wayland/target/

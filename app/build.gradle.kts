@@ -4,6 +4,58 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
 }
 
+val waylandSources = rootProject.layout.projectDirectory.dir("native/wayland")
+val waylandBuild = layout.buildDirectory.dir("wayland")
+val waylandJni = waylandBuild.map { it.dir("jniLibs") }
+val waylandAssets = waylandBuild.map { it.dir("assets") }
+val buildWayland by tasks.registering(Exec::class) {
+    val cargo = providers.environmentVariable("DIZZY_CARGO").orElse("cargo")
+    val linker = providers.environmentVariable("DIZZY_ANDROID_LINKER")
+    inputs.dir(waylandSources.dir("src"))
+    inputs.files(waylandSources.file("Cargo.toml"), waylandSources.file("Cargo.lock"))
+    inputs.property("cargo", cargo)
+    inputs.property("linker", linker.orElse(""))
+    outputs.file(waylandJni.map { it.file("arm64-v8a/libdizzy_wayland.so") })
+    doFirst {
+        val androidLinker = linker.orNull
+        require(!androidLinker.isNullOrBlank()) {
+            "Set DIZZY_ANDROID_LINKER to the NDK aarch64-linux-android30-clang executable."
+        }
+        environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", androidLinker)
+        environment("CARGO_TARGET_DIR", waylandBuild.get().dir("cargo").asFile.absolutePath)
+        executable = cargo.get()
+        args("build", "--lib", "--release", "--locked", "--target", "aarch64-linux-android",
+            "--manifest-path", waylandSources.file("Cargo.toml").asFile.absolutePath)
+    }
+    doLast {
+        copy {
+            from(waylandBuild.get().file("cargo/aarch64-linux-android/release/libdizzy_wayland.so"))
+            into(waylandJni.get().dir("arm64-v8a"))
+        }
+    }
+}
+
+val buildWaylandClient by tasks.registering(Exec::class) {
+    val cargo = providers.environmentVariable("DIZZY_CARGO").orElse("cargo")
+    val manifest = waylandSources.file("Cargo.toml")
+    inputs.files(manifest, waylandSources.file("Cargo.lock"), waylandSources.file("src/bin/dizzy-window.rs"))
+    inputs.property("cargo", cargo)
+    outputs.file(waylandAssets.map { it.file("dizzy-window") })
+    doFirst {
+        environment("CARGO_TARGET_DIR", waylandBuild.get().dir("cargo").asFile.absolutePath)
+        environment("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", "-Clinker=rust-lld -Clinker-flavor=ld.lld")
+        executable = cargo.get()
+        args("build", "--bin", "dizzy-window", "--release", "--locked", "--target",
+            "aarch64-unknown-linux-musl", "--manifest-path", manifest.asFile.absolutePath)
+    }
+    doLast {
+        copy {
+            from(waylandBuild.get().file("cargo/aarch64-unknown-linux-musl/release/dizzy-window"))
+            into(waylandAssets.get())
+        }
+    }
+}
+
 android {
     namespace = "dev.onlydzzy.dizzydesktop"
     compileSdk = 36
@@ -25,6 +77,8 @@ android {
             useLegacyPackaging = true
         }
     }
+    sourceSets.getByName("main").jniLibs.srcDir(waylandJni)
+    sourceSets.getByName("main").assets.srcDir(waylandAssets)
     signingConfigs {
         create("release") {
             val keystorePath = System.getenv("DIZZY_RELEASE_KEYSTORE")
@@ -48,6 +102,16 @@ android {
     }
 }
 
+val browserAssets = layout.buildDirectory.dir("browserAssets")
+val buildBrowser by tasks.registering(Exec::class) {
+    val script = waylandSources.file("browser.sh")
+    inputs.file(script)
+    outputs.dir(browserAssets)
+    commandLine("bash", script.asFile.absolutePath, browserAssets.get().dir("browser").asFile.absolutePath)
+}
+android.sourceSets.getByName("main").assets.srcDir(browserAssets)
+tasks.named("preBuild") { dependsOn(buildWayland, buildWaylandClient, buildBrowser) }
+
 kotlin { jvmToolchain(17) }
 
 dependencies {
@@ -57,3 +121,15 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     testImplementation("junit:junit:4.13.2")
 }
+
+val firefoxAssets = layout.buildDirectory.dir("foxAssets")
+val packageFirefox by tasks.registering(Exec::class) {
+    val source = rootProject.file("native/firefox")
+    inputs.files(source.resolve("package.py"), source.resolve("packages.lock"))
+    outputs.file(firefoxAssets.map { it.file("firefox.tgz") })
+    commandLine("python3", source.resolve("package.py"), rootProject.file(".tooling/fox/deb"),
+        firefoxAssets.get().file("firefox.tgz").asFile)
+}
+android.sourceSets.getByName("main").assets.srcDir(firefoxAssets)
+android.androidResources.noCompress.add("tgz")
+tasks.named("preBuild") { dependsOn(packageFirefox) }

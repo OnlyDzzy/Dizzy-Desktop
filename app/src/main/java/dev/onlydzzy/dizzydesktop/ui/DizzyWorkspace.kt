@@ -43,6 +43,7 @@ private val windowBoundsSaver = listSaver<WindowBounds?, Float>(
 fun DizzyWorkspace() {
     var windowOpen by rememberSaveable { mutableStateOf(true) }
     var runtimeWindow by rememberSaveable { mutableStateOf(true) }
+    var expanded by remember { mutableStateOf(false) }
     var windowBounds by rememberSaveable(stateSaver = windowBoundsSaver) {
         mutableStateOf<WindowBounds?>(null)
     }
@@ -76,7 +77,8 @@ fun DizzyWorkspace() {
                             val bounds = currentBounds()
                             if (runtimeWindow) {
                                 RuntimeWindow(
-                                    modifier = Modifier.offset {
+                                    onExpand = { expanded = it },
+                                    modifier = if (expanded) Modifier.fillMaxSize() else Modifier.offset {
                                         IntOffset((bounds.x * density).roundToInt(), (bounds.y * density).roundToInt())
                                     }.size(bounds.width.dp, bounds.height.dp),
                                     onClose = { windowOpen = false; runtimeWindow = false },
@@ -105,7 +107,7 @@ fun DizzyWorkspace() {
                             )
                         }
                     }
-                    Surface(
+                    if (!expanded && WindowInsets.ime.getBottom(LocalDensity.current) == 0) Surface(
                         modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
                         color = colors.surface,
                         border = BorderStroke(1.dp, colors.outline),

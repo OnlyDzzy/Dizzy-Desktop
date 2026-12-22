@@ -1,6 +1,7 @@
 package dev.onlydzzy.dizzydesktop.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -16,7 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun RuntimeWindow(modifier: Modifier, onClose: () -> Unit) {
+internal fun RuntimeWindow(modifier: Modifier, onExpand: (Boolean) -> Unit, onClose: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val manager = remember { DebianRuntimeManager(context) }
     val scope = rememberCoroutineScope()
@@ -25,33 +26,58 @@ internal fun RuntimeWindow(modifier: Modifier, onClose: () -> Unit) {
     var progress by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var commandOutput by remember { mutableStateOf<String?>(null) }
-    var wayland by remember { mutableStateOf(manager.waylandStatus()) }
+    var waylandOpen by remember { mutableStateOf(false) }
+    var firefox by remember { mutableStateOf(false) }
+    DisposableEffect(waylandOpen, firefox) {
+        onExpand(waylandOpen && firefox)
+        onDispose { onExpand(false) }
+    }
+    var russian by remember { mutableStateOf(false) }
+    var framePresented by remember { mutableStateOf(false) }
+    var keyboard by remember { mutableStateOf<(Boolean) -> Unit>({}) }
     Surface(modifier, shape = CutCornerShape(topEnd = 16.dp, bottomStart = 16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)) {
         Column(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(stringResource(R.string.linux_runtime), color = MaterialTheme.colorScheme.secondary)
+                    if (waylandOpen) {
+                        TextButton(onClick = { waylandOpen = false }) { Text(stringResource(R.string.wayland_stop)) }
+                        TextButton(enabled = framePresented, onClick = { keyboard(true) }) { Text("URL") }
+                        if (firefox) TextButton(onClick = { russian = !russian }) { Text(if (russian) "RU" else "EN") }
+                        TextButton(enabled = framePresented, onClick = { keyboard(false) }) { Text("Клавиши") }
+                    } else Text(stringResource(R.string.linux_runtime), color = MaterialTheme.colorScheme.secondary)
                     TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
                 }
             }
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (waylandOpen) {
+                Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    val defaultError = stringResource(R.string.wayland_failed)
+                    WaylandPreviewView(
+                        if (firefox) Modifier.aspectRatio(16f / 9f) else Modifier.fillMaxSize(),
+                        firefox = firefox, russian = russian,
+                        onReady = { keyboard = it },
+                        manager = manager,
+                        onPresented = { framePresented = true },
+                        onFailure = { message ->
+                            waylandOpen = false
+                            error = message ?: defaultError
+                        },
+                    )
+                    if (!framePresented) {
+                        Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
+                            Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                CircularProgressIndicator()
+                                Text(if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
+                            }
+                        }
+                    }
+                }
+            } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.debian_runtime_title), style = MaterialTheme.typography.titleLarge)
-                Text(stringResource(R.string.debian_runtime_description))
+                if (!status.installed) Text(stringResource(R.string.debian_runtime_description))
                 Text(if (status.installed) stringResource(R.string.debian_installed, status.sizeBytes / 1_048_576) else stringResource(R.string.debian_not_installed))
-                Text(stringResource(R.string.wayland_title), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.wayland_description))
-                Text(
-                    if (wayland.prepared) stringResource(R.string.wayland_prepared, wayland.socketPath ?: "wayland-0")
-                    else stringResource(R.string.wayland_not_prepared),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 if (busy) LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            commandOutput?.let {
-                Text(stringResource(R.string.debian_command_result), style = MaterialTheme.typography.labelLarge)
-                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(enabled = !busy, onClick = {
                         busy = true; progress = 0; error = null
                         scope.launch {
@@ -64,26 +90,35 @@ internal fun RuntimeWindow(modifier: Modifier, onClose: () -> Unit) {
                     TextButton(enabled = !busy && status.installed, onClick = { scope.launch { manager.remove(); status = manager.status() } }) {
                         Text(stringResource(R.string.debian_remove))
                     }
-                OutlinedButton(enabled = !busy && status.installed, onClick = {
-                    busy = true
-                    error = null
-                    scope.launch {
-                        try { commandOutput = manager.runCommand(listOf("uname", "-a")) }
-                        catch (failure: Exception) { error = failure.message ?: "Linux command failed" }
-                        finally { busy = false }
-                    }
-                }) { Text(stringResource(R.string.debian_check)) }
-                OutlinedButton(enabled = !busy && status.installed, onClick = {
-                    busy = true
-                    error = null
-                    scope.launch {
-                        try { wayland = manager.prepareWayland() }
-                        catch (failure: Exception) { error = failure.message ?: "Wayland session preparation failed" }
-                        finally { busy = false }
-                    }
-                }) { Text(stringResource(R.string.wayland_prepare)) }
+                    OutlinedButton(enabled = !busy && status.installed, onClick = {
+                        busy = true
+                        error = null
+                        scope.launch {
+                            try { commandOutput = manager.runCommand(listOf("uname", "-a")) }
+                            catch (cancelled: CancellationException) { throw cancelled }
+                            catch (failure: Exception) { error = failure.message ?: "Linux command failed" }
+                            finally { busy = false }
+                        }
+                    }) { Text(stringResource(R.string.debian_check)) }
                 }
-                Text(stringResource(R.string.debian_not_running_yet), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(enabled = !busy && status.installed, onClick = {
+                        error = null
+                        firefox = true
+                        framePresented = false
+                        waylandOpen = true
+                    }) { Text("Firefox ESR") }
+                    OutlinedButton(enabled = !busy && status.installed, onClick = {
+                        firefox = false
+                        error = null
+                        framePresented = false
+                        waylandOpen = true
+                    }) { Text(stringResource(R.string.wayland_start)) }
+                }
+                commandOutput?.let {
+                    Text(stringResource(R.string.debian_command_result), style = MaterialTheme.typography.labelLarge)
+                    Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }

@@ -1,0 +1,461 @@
+use crate::Compositor;
+use std::collections::HashMap;
+use wayland_protocols::xdg::shell::server::{
+    xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
+};
+use wayland_server::backend::ObjectId;
+use wayland_server::protocol::{wl_keyboard, wl_pointer, wl_seat, wl_surface};
+use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
+
+#[derive(Default)]
+pub(crate) struct Desktop {
+    children: HashMap<ObjectId, wl_surface::WlSurface>,
+    outputs: Vec<wl_output::WlOutput>,
+    roles: HashMap<ObjectId, Role>,
+    keyboards: Vec<wl_keyboard::WlKeyboard>,
+    entered: bool,
+    pointers: Vec<wl_pointer::WlPointer>,
+    focus: Option<(wl_surface::WlSurface, usize, usize)>,
+    serial: u32,
+}
+
+struct Role {
+    shell: xdg_surface::XdgSurface,
+    toplevel: Option<xdg_toplevel::XdgToplevel>,
+    pending_serial: Option<u32>,
+    configured: bool,
+}
+
+impl Desktop {
+    fn next_serial(&mut self) -> u32 {
+        self.serial = self.serial.wrapping_add(1);
+        self.serial
+    }
+
+    pub fn commit(&mut self, surface: &wl_surface::WlSurface, has_buffer: bool) -> bool {
+        let serial = self.next_serial();
+        let Some(role) = self.roles.get_mut(&surface.id()) else {
+            return false;
+        };
+        let Some(window) = role.toplevel.as_ref().filter(|window| window.is_alive()) else {
+            role.shell.post_error(
+                xdg_surface::Error::NotConstructed,
+                "Expected an xdg_toplevel",
+            );
+            return false;
+        };
+        if role.configured {
+            return true;
+        }
+        if has_buffer {
+            role.shell.post_error(
+                xdg_surface::Error::UnconfiguredBuffer,
+                "Acknowledge configure before drawing",
+            );
+        } else if role.pending_serial.is_none() {
+            window.configure(1024, 576, [1u32.to_ne_bytes(), 4u32.to_ne_bytes()].concat());
+            role.shell.configure(serial);
+            role.pending_serial = Some(serial);
+        }
+        false
+    }
+
+    pub fn display_surface(&self, s: &wl_surface::WlSurface) -> Option<wl_surface::WlSurface> {
+        if let Some(parent) = self.children.get(&s.id()) {
+            return self
+                .roles
+                .get(&parent.id())
+                .filter(|r| r.configured)
+                .map(|_| parent.clone());
+        }
+        if self.children.values().any(|parent| parent.id() == s.id()) {
+            return None;
+        }
+        Some(s.clone())
+    }
+    pub fn focus(&mut self, surface: &wl_surface::WlSurface, width: usize, height: usize) {
+        if self.focus.as_ref().map(|f| f.0.id()) != Some(surface.id()) {
+            for out in &self.outputs {
+                if out.is_alive() && out.id().same_client_as(&surface.id()) {
+                    surface.enter(out);
+                }
+            }
+            self.entered = false;
+            let serial = self.next_serial();
+            self.keyboards.retain(Resource::is_alive);
+            for k in &self.keyboards {
+                if k.id().same_client_as(&surface.id()) {
+                    k.enter(serial, surface, vec![]);
+                }
+            }
+        }
+        self.focus = Some((surface.clone(), width, height));
+    }
+
+    pub fn input(&mut self, kind: i32, x: f32, y: f32, time: u32) {
+        let serial = self.next_serial();
+        let press = self.next_serial();
+        let release = self.next_serial();
+        let Some((surface, w, h)) = &self.focus else {
+            return;
+        };
+        if !surface.is_alive() {
+            return;
+        }
+        if kind >= 2 {
+            for k in self
+                .keyboards
+                .iter()
+                .filter(|k| k.is_alive() && k.id().same_client_as(&surface.id()))
+            {
+                let code = (kind - 2) as u32;
+                let key = code % 256;
+                if code & 256 != 0 {
+                    k.key(serial, time, 42, wl_keyboard::KeyState::Pressed);
+                }
+                k.modifiers(
+                    serial,
+                    ((code >> 8) & 1) | ((code >> 8) & 4),
+                    0,
+                    0,
+                    (code >> 9) & 1,
+                );
+                k.key(press, time, key, wl_keyboard::KeyState::Pressed);
+                k.key(release, time, key, wl_keyboard::KeyState::Released);
+                k.modifiers(release, 0, 0, 0, 0);
+                if code & 256 != 0 {
+                    k.key(release, time, 42, wl_keyboard::KeyState::Released);
+                }
+            }
+            return;
+        }
+        self.pointers.retain(Resource::is_alive);
+        for p in self
+            .pointers
+            .iter()
+            .filter(|p| p.id().same_client_as(&surface.id()))
+        {
+            if x < 0.0 {
+                p.axis(time, wl_pointer::Axis::VerticalScroll, y as f64);
+                if p.version() >= 5 {
+                    p.frame();
+                }
+                continue;
+            }
+            let (x, y) = (x as f64 * *w as f64, y as f64 * *h as f64);
+            if !self.entered {
+                p.enter(serial, surface, x, y);
+            }
+            p.motion(time, x, y);
+            if kind == 1 {
+                p.button(press, time, 0x110, wl_pointer::ButtonState::Pressed);
+                p.button(release, time, 0x110, wl_pointer::ButtonState::Released);
+            }
+            if p.version() >= 5 {
+                p.frame();
+            }
+        }
+        self.entered = true;
+    }
+
+    pub fn remove(&mut self, id: ObjectId) {
+        self.children
+            .retain(|child, parent| *child != id && parent.id() != id);
+        self.roles.remove(&id);
+        if self
+            .focus
+            .as_ref()
+            .is_some_and(|(surface, ..)| surface.id() == id)
+        {
+            self.focus = None;
+        }
+    }
+}
+
+pub(crate) fn register(display: &DisplayHandle) {
+    display.create_global::<Compositor, xdg_wm_base::XdgWmBase, _>(1, ());
+    display.create_global::<Compositor, wl_seat::WlSeat, _>(5, ());
+    display.create_global::<Compositor, wl_output::WlOutput, _>(3, ());
+    display.create_global::<Compositor, manager::WlDataDeviceManager, _>(3, ());
+    display.create_global::<Compositor, wl_subcompositor::WlSubcompositor, _>(1, ());
+}
+
+impl GlobalDispatch<xdg_wm_base::XdgWmBase, ()> for Compositor {
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        object: New<xdg_wm_base::XdgWmBase>,
+        _: &(),
+        init: &mut DataInit<'_, Self>,
+    ) {
+        init.init(object, ());
+    }
+}
+
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Compositor {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        base: &xdg_wm_base::XdgWmBase,
+        request: xdg_wm_base::Request,
+        _: &(),
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        match request {
+            xdg_wm_base::Request::GetXdgSurface { id, surface } => {
+                if state.desktop.roles.contains_key(&surface.id()) {
+                    base.post_error(xdg_wm_base::Error::Role, "Surface already has a role");
+                    return;
+                }
+                let shell = init.init(id, surface.id());
+                state.desktop.roles.insert(
+                    surface.id(),
+                    Role {
+                        shell,
+                        toplevel: None,
+                        pending_serial: None,
+                        configured: false,
+                    },
+                );
+            }
+            xdg_wm_base::Request::CreatePositioner { id } => {
+                init.init(id, ());
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<xdg_surface::XdgSurface, ObjectId> for Compositor {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        shell: &xdg_surface::XdgSurface,
+        request: xdg_surface::Request,
+        surface: &ObjectId,
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        let Some(role) = state.desktop.roles.get_mut(surface) else {
+            return;
+        };
+        match request {
+            xdg_surface::Request::GetToplevel { id } => {
+                if role.toplevel.is_some() {
+                    shell.post_error(
+                        xdg_surface::Error::AlreadyConstructed,
+                        "Toplevel already exists",
+                    );
+                } else {
+                    role.toplevel = Some(init.init(id, surface.clone()));
+                }
+            }
+            xdg_surface::Request::AckConfigure { serial } => {
+                if role.pending_serial.take() == Some(serial) {
+                    role.configured = true;
+                } else {
+                    shell.post_error(
+                        xdg_surface::Error::InvalidSerial,
+                        "Unexpected configure serial",
+                    );
+                }
+            }
+            xdg_surface::Request::GetPopup { id, .. } => {
+                let popup = init.init(id, ());
+                popup.popup_done();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<xdg_toplevel::XdgToplevel, ObjectId> for Compositor {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &xdg_toplevel::XdgToplevel,
+        _: xdg_toplevel::Request,
+        _: &ObjectId,
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+    }
+}
+
+impl GlobalDispatch<wl_seat::WlSeat, ()> for Compositor {
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        seat: New<wl_seat::WlSeat>,
+        _: &(),
+        init: &mut DataInit<'_, Self>,
+    ) {
+        let seat = init.init(seat, ());
+        if seat.version() >= 2 {
+            seat.name("seat0".into());
+        }
+        seat.capabilities(wl_seat::Capability::Pointer | wl_seat::Capability::Keyboard);
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for Compositor {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        seat: &wl_seat::WlSeat,
+        request: wl_seat::Request,
+        _: &(),
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        match request {
+            wl_seat::Request::GetPointer { id } => state.desktop.pointers.push(init.init(id, ())),
+            wl_seat::Request::GetKeyboard { id } => {
+                use std::os::fd::AsFd;
+                let k = init.init(id, ());
+                use std::io::Write;
+                use std::os::fd::FromRawFd;
+                let map=b"xkb_keymap { xkb_keycodes { include \"evdev+aliases(qwerty)\" }; xkb_types { include \"complete\" }; xkb_compatibility { include \"complete\" }; xkb_symbols { include \"pc+us+ru:2+inet(evdev)\" }; };\0";
+                let fd = unsafe { libc::memfd_create(c"dizzy-keymap".as_ptr(), libc::MFD_CLOEXEC) };
+                if fd < 0 {
+                    return;
+                }
+                let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+                if file.write_all(map).is_err() {
+                    return;
+                }
+                k.keymap(
+                    wl_keyboard::KeymapFormat::XkbV1,
+                    file.as_fd(),
+                    map.len() as u32,
+                );
+                if k.version() >= 4 {
+                    k.repeat_info(25, 500);
+                }
+                let serial = state.desktop.next_serial();
+                if let Some((surface, ..)) = &state.desktop.focus {
+                    if k.id().same_client_as(&surface.id()) {
+                        k.enter(serial, surface, vec![]);
+                    }
+                }
+                state.desktop.keyboards.push(k);
+            }
+            wl_seat::Request::GetTouch { .. } => {
+                seat.post_error(wl_seat::Error::MissingCapability, "Touch unavailable");
+            }
+            _ => {}
+        }
+    }
+}
+
+wayland_server::delegate_dispatch!(Compositor: [wl_pointer::WlPointer: ()] => crate::Ignore);
+wayland_server::delegate_dispatch!(Compositor: [xdg_positioner::XdgPositioner: ()] => crate::Ignore);
+wayland_server::delegate_dispatch!(Compositor: [xdg_popup::XdgPopup: ()] => crate::Ignore);
+
+wayland_server::delegate_dispatch!(Compositor: [wl_keyboard::WlKeyboard: ()] => crate::Ignore);
+
+use wayland_server::protocol::{
+    wl_data_device, wl_data_device_manager as manager, wl_data_source, wl_output, wl_subcompositor,
+    wl_subsurface,
+};
+impl GlobalDispatch<wl_output::WlOutput, ()> for Compositor {
+    fn bind(
+        state: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        id: New<wl_output::WlOutput>,
+        _: &(),
+        init: &mut DataInit<'_, Self>,
+    ) {
+        let out = init.init(id, ());
+        out.geometry(
+            0,
+            0,
+            270,
+            152,
+            wl_output::Subpixel::Unknown,
+            "Dizzy".into(),
+            "Desktop".into(),
+            wl_output::Transform::Normal,
+        );
+        out.mode(
+            wl_output::Mode::Current | wl_output::Mode::Preferred,
+            1024,
+            576,
+            60000,
+        );
+        if out.version() >= 2 {
+            out.scale(1);
+            out.done();
+        }
+        state.desktop.outputs.retain(Resource::is_alive);
+        state.desktop.outputs.push(out);
+    }
+}
+macro_rules! bind_simple {
+    ($t:ty) => {
+        impl GlobalDispatch<$t, ()> for Compositor {
+            fn bind(
+                _: &mut Self,
+                _: &DisplayHandle,
+                _: &Client,
+                id: New<$t>,
+                _: &(),
+                init: &mut DataInit<'_, Self>,
+            ) {
+                init.init(id, ());
+            }
+        }
+    };
+}
+bind_simple!(manager::WlDataDeviceManager);
+bind_simple!(wl_subcompositor::WlSubcompositor);
+impl Dispatch<manager::WlDataDeviceManager, ()> for Compositor {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &manager::WlDataDeviceManager,
+        r: manager::Request,
+        _: &(),
+        _: &DisplayHandle,
+        i: &mut DataInit<'_, Self>,
+    ) {
+        match r {
+            manager::Request::CreateDataSource { id } => {
+                i.init(id, ());
+            }
+            manager::Request::GetDataDevice { id, .. } => {
+                i.init(id, ());
+            }
+            _ => {}
+        }
+    }
+}
+impl Dispatch<wl_subcompositor::WlSubcompositor, ()> for Compositor {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        _: &wl_subcompositor::WlSubcompositor,
+        r: wl_subcompositor::Request,
+        _: &(),
+        _: &DisplayHandle,
+        i: &mut DataInit<'_, Self>,
+    ) {
+        if let wl_subcompositor::Request::GetSubsurface {
+            id,
+            surface,
+            parent,
+        } = r
+        {
+            state.desktop.children.insert(surface.id(), parent);
+            i.init(id, ());
+        }
+    }
+}
+wayland_server::delegate_dispatch!(Compositor: [wl_subsurface::WlSubsurface: ()] => crate::Ignore);
+wayland_server::delegate_dispatch!(Compositor: [wl_output::WlOutput: ()] => crate::Ignore);
+wayland_server::delegate_dispatch!(Compositor: [wl_data_device::WlDataDevice: ()] => crate::Ignore);
+wayland_server::delegate_dispatch!(Compositor: [wl_data_source::WlDataSource: ()] => crate::Ignore);

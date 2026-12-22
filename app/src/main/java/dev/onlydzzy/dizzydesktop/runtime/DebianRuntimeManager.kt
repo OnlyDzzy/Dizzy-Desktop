@@ -16,7 +16,6 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 data class DebianRuntimeStatus(val installed: Boolean, val sizeBytes: Long)
-data class WaylandSessionStatus(val prepared: Boolean, val socketPath: String?)
 internal class RuntimeIntegrityException(message: String) : IOException(message)
 private const val DIGEST = "9ecb652be573c707bd41b8b97f2597c2edd52a5ca421b966f5c8fc8a118ba6ed"
 private const val SIZE = 30_284_291L
@@ -24,7 +23,6 @@ private const val REPO = "library/debian"
 
 class DebianRuntimeManager(private val context: Context) {
     private val rootfs = File(context.filesDir, "linux/debian/rootfs")
-    private val waylandRuntime = File(context.cacheDir, "dizzy-wayland")
     fun status() = DebianRuntimeStatus(File(rootfs, ".dizzy-debian-installed").isFile, rootfs.walkTopDown().filter { it.isFile }.sumOf { it.length() })
 
     suspend fun install(progress: suspend (Int) -> Unit): DebianRuntimeStatus = withContext(Dispatchers.IO) {
@@ -73,29 +71,19 @@ class DebianRuntimeManager(private val context: Context) {
         }
     }
 
-    suspend fun remove() = withContext(Dispatchers.IO) { if (rootfs.exists()) rootfs.deleteRecursively() }
+    suspend fun remove() = withContext(Dispatchers.IO) { if (rootfs.exists()) rootfs.deleteRecursively(); firefoxDir.deleteRecursively() }
 
-    suspend fun prepareWayland(): WaylandSessionStatus = withContext(Dispatchers.IO) {
-        check(status().installed) { "Debian is not installed" }
-        waylandRuntime.mkdirs()
-        val socket = File(waylandRuntime, "wayland-0")
-        WaylandSessionStatus(prepared = waylandRuntime.isDirectory, socketPath = socket.absolutePath)
-    }
 
-    fun waylandStatus(): WaylandSessionStatus {
-        val socket = File(waylandRuntime, "wayland-0")
-        return WaylandSessionStatus(waylandRuntime.isDirectory, socket.takeIf { it.exists() }?.absolutePath)
-    }
-
-    suspend fun runCommand(command: List<String>): String = withContext(Dispatchers.IO) {
-        check(status().installed) { "Debian is not installed" }
-        val proot = File(context.applicationInfo.nativeLibraryDir, "libdizzyproot.so")
+    private fun commandBuilder(command: List<String>, bindings: List<String> = emptyList(), binary: String = "libdizzyproot.so"): ProcessBuilder {
+        check(File(rootfs, ".dizzy-debian-installed").isFile) { "Debian is not installed" }
+        val proot = File(context.applicationInfo.nativeLibraryDir, binary)
         check(proot.canExecute()) { "Embedded PRoot is unavailable" }
         val temp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
-        val process = ProcessBuilder(
+        return ProcessBuilder(
             proot.absolutePath,
             "-0",
             "-R", rootfs.absolutePath,
+            *bindings.toTypedArray(),
             *command.toTypedArray(),
         ).apply {
             environment()["HOME"] = "/root"
@@ -103,9 +91,99 @@ class DebianRuntimeManager(private val context: Context) {
             environment()["PROOT_TMP_DIR"] = temp.absolutePath
             environment()["PROOT_NO_SECCOMP"] = "1"
             environment()["PROOT_LOADER"] = File(context.applicationInfo.nativeLibraryDir, "libproot_loader.so").absolutePath
-            environment()["XDG_RUNTIME_DIR"] = "/tmp"
+        }.redirectErrorStream(true)
+    }
+
+    private val firefoxDir = File(context.filesDir, "linux/firefox")
+    private fun firefoxCommand(directory: File, prefix: File, args: List<String>): ProcessBuilder {
+        val session = "/tmp/dizzy-runtime"
+        val fonts = File(prefix, "usr/share/fonts").absolutePath
+        val env = listOf(
+            "/usr/bin/env", "HOME=$session", "TMPDIR=$session", "XDG_RUNTIME_DIR=$session",
+            "XDG_DATA_DIRS=/opt/dizzy/usr/share", "XKB_CONFIG_ROOT=/opt/dizzy/usr/share/X11/xkb",
+            "GDK_BACKEND=wayland", "MOZ_ENABLE_WAYLAND=1", "WAYLAND_DISPLAY=wayland-0",
+            "MOZ_CRASHREPORTER_DISABLE=1", "GSETTINGS_BACKEND=memory", "FONTCONFIG_FILE=$session/fonts.conf",
+            "LD_LIBRARY_PATH=/opt/dizzy/usr/lib/aarch64-linux-gnu:/opt/dizzy/usr/lib/firefox-esr",
+        )
+        return commandBuilder(env + args, listOf(
+            "-b", "${prefix.absolutePath}:/opt/dizzy", "-b", "${directory.absolutePath}:$session",
+            "-b", "${directory.absolutePath}/shm:/dev/shm", "-b", fonts,
+        ), "libfoxproot.so")
+    }
+
+    @Synchronized
+    internal fun launchFirefox(directory: File): Process {
+        File(directory, "shm").mkdir()
+        val profile = File(directory, "profile").apply { mkdir() }
+        val marker = File(firefoxDir, ".installed")
+        val revision = "153.5.1-1"
+        if (!marker.exists() || marker.readText() != revision) {
+            val partial = File(firefoxDir.parentFile, "firefox.partial")
+            partial.deleteRecursively()
+            try {
+                context.assets.open("firefox.tgz").use { extractStream(it, partial) }
+                for (command in listOf(
+                    listOf("/opt/dizzy/usr/bin/update-mime-database", "/opt/dizzy/usr/share/mime"),
+                    listOf("/opt/dizzy/usr/bin/glib-compile-schemas", "/opt/dizzy/usr/share/glib-2.0/schemas"),
+                )) {
+                    val process = firefoxCommand(directory, partial, command).redirectOutput(File(directory, "setup.log")).start()
+                    if (!process.waitFor(180, TimeUnit.SECONDS)) {
+                        process.destroyForcibly()
+                        process.waitFor(3, TimeUnit.SECONDS)
+                        error("Firefox: превышено время подготовки " + command.first().substringAfterLast('/'))
+                    }
+                    check(!process.isAlive && process.exitValue() == 0) { "Firefox: " + File(directory, "setup.log").readText().take(500) }
+                }
+                File(partial, ".installed").writeText(revision)
+                firefoxDir.deleteRecursively()
+                check(partial.renameTo(firefoxDir))
+            } finally { partial.deleteRecursively() }
+        }
+        val fonts = File(firefoxDir, "usr/share/fonts").absolutePath
+        File(directory, "fonts.conf").writeText("<fontconfig><dir>$fonts</dir><cachedir>/tmp/dizzy-runtime/fonts</cachedir></fontconfig>")
+        File(profile, "user.js").writeText("""
+            user_pref("gfx.e10s.font-list.shared", false);
+            user_pref("browser.aboutwelcome.enabled", false);
+            user_pref("browser.startup.homepage_override.mstone", "ignore");
+            user_pref("browser.shell.checkDefaultBrowser", false);
+            user_pref("browser.sessionstore.resume_from_crash", false);
+            user_pref("datareporting.healthreport.uploadEnabled", false);
+            user_pref("datareporting.policy.dataSubmissionEnabled", false);
+            user_pref("security.sandbox.content.read_path_whitelist","$fonts/");
+        """.trimIndent())
+        context.assets.open("firefox.html").use { input ->
+            File(directory, "home.html").outputStream().use { input.copyTo(it) }
+        }
+        return firefoxCommand(directory, firefoxDir, listOf(
+            "/opt/dizzy/usr/lib/firefox-esr/firefox-esr", "--no-remote", "--profile",
+            "/tmp/dizzy-runtime/profile", "file:///tmp/dizzy-runtime/home.html",
+        )).redirectOutput(File(directory, "client.log")).start()
+    }
+
+    internal fun launchWaylandClient(directory: File): Process {
+        for (folder in listOf("browser", "pages")) {
+            for (name in context.assets.list(folder).orEmpty().filterNot { it.endsWith(".copyright") }) {
+                context.assets.open("$folder/$name").use { input ->
+                    File(directory, name).outputStream().use { input.copyTo(it) }
+                }
+            }
+        }
+        File(directory, ".links2").mkdir()
+        check(File(directory, "links").setExecutable(true, true))
+        val client = File(directory, "dizzy-window")
+        context.assets.open("dizzy-window").use { input -> client.outputStream().use { input.copyTo(it) } }
+        check(client.setExecutable(true, true)) { "Cannot prepare Debian client" }
+        return commandBuilder(
+            listOf("/tmp/dizzy-runtime/dizzy-window"),
+            listOf("-b", "${directory.absolutePath}:/tmp/dizzy-runtime"),
+        ).apply {
+            environment()["XDG_RUNTIME_DIR"] = "/tmp/dizzy-runtime"
             environment()["WAYLAND_DISPLAY"] = "wayland-0"
-        }.redirectErrorStream(true).start()
+        }.redirectOutput(File(directory, "client.log")).start()
+    }
+
+    suspend fun runCommand(command: List<String>): String = withContext(Dispatchers.IO) {
+        val process = commandBuilder(command).start()
         if (!process.waitFor(15, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             error("Linux command timed out")
@@ -125,7 +203,11 @@ class DebianRuntimeManager(private val context: Context) {
     }
 
     private fun extract(archive: File, destination: File) {
-        GZIPInputStream(archive.inputStream().buffered()).use { input ->
+        archive.inputStream().use { extractStream(it, destination) }
+    }
+
+    private fun extractStream(stream: java.io.InputStream, destination: File) {
+        GZIPInputStream(stream.buffered(131072), 65536).use { input ->
             val header = ByteArray(512)
             while (true) {
                 readFully(input, header)

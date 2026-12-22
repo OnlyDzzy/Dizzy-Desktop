@@ -1,0 +1,77 @@
+diff --git a/src/syscall/enter.c b/src/syscall/enter.c
+index c46b6bc..1d74249 100644
+--- a/src/syscall/enter.c
++++ b/src/syscall/enter.c
+@@ -2650,6 +2650,12 @@ int translate_syscall_enter(Tracee *tracee)
+ 
+ 	/* Translate input arguments. */
+ 	switch (syscall_number) {
++	/* Android lacks robust lists. Report ENOSYS without a host SIGSYS
++	 * resetting the browser's own SIGSYS handler in sibling threads. */
++	case PR_set_robust_list:
++		set_sysnum(tracee, PR_getpid);
++		status = 0;
++		break;
+ 	default:
+ 		/* Nothing to do. */
+ 		status = 0;
+diff --git a/src/syscall/exit.c b/src/syscall/exit.c
+index 3d16457..a777243 100644
+--- a/src/syscall/exit.c
++++ b/src/syscall/exit.c
+@@ -91,6 +91,9 @@ void translate_syscall_exit(Tracee *tracee)
+ 	syscall_number = get_sysnum(tracee, ORIGINAL);
+ 	syscall_result = peek_reg(tracee, CURRENT, SYSARG_RESULT);
+ 	switch (syscall_number) {
++    case PR_set_robust_list:
++        status = -ENOSYS;
++        break;
+ 	case PR_brk:
+ 		translate_brk_exit(tracee);
+ 		goto end;
+diff --git a/src/tracee/event.c b/src/tracee/event.c
+index bdd23a9..97d1a1e 100644
+--- a/src/tracee/event.c
++++ b/src/tracee/event.c
+@@ -325,6 +325,7 @@ int event_loop()
+ 	/* Handle all signals.  */
+ 	for (signum = 0; signum < SIGRTMAX; signum++) {
+ 		switch (signum) {
++		case SIGTERM:
+ 		case SIGQUIT:
+ 		case SIGILL:
+ 		case SIGABRT:
+@@ -540,7 +541,7 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
+ 				PTRACE_O_TRACEVFORKDONE	|
+ 				PTRACE_O_TRACEEXEC	|
+ 				PTRACE_O_TRACECLONE	|
+-				PTRACE_O_TRACEEXIT);
++				PTRACE_O_EXITKILL | PTRACE_O_TRACEEXIT);
+ 
+ 			/* Distinguish some events from others and
+ 			 * automatically trace each new process with
+diff --git a/src/tracee/seccomp.c b/src/tracee/seccomp.c
+index ab9d4a1..48554d8 100644
+--- a/src/tracee/seccomp.c
++++ b/src/tracee/seccomp.c
+@@ -128,6 +128,20 @@ int handle_seccomp_event(Tracee* tracee)
+ #endif
+ 
+ 	print_current_regs(tracee, 3, "seccomp SIGSYS");
++	/* Deliver browser sandbox requests to its existing broker. */
++	switch (get_sysnum(tracee, CURRENT)) {
++	case PR_memfd_create:
++	case PR_fstatat64:
++	case PR_openat:
++	case PR_unlinkat:
++	case PR_faccessat:
++	case PR_newfstatat:
++	case PR_readlinkat:
++	case PR_statx:
++		return SIGSYS;
++	default:
++		break;
++	}
+ 
+ 	return handle_seccomp_event_common(tracee);
+ }

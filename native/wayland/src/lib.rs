@@ -1,0 +1,478 @@
+use jni::objects::{JClass, JObject, JString};
+use jni::sys::{jboolean, jlong};
+use jni::JNIEnv;
+use std::io;
+use std::os::fd::{AsFd, AsRawFd};
+use std::os::unix::fs::FileExt;
+use std::path::Path;
+use std::sync::Arc;
+use wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+use wayland_server::protocol::{
+    wl_buffer, wl_callback, wl_compositor, wl_region, wl_shm, wl_shm_pool, wl_surface,
+};
+use wayland_server::{
+    Client, DataInit, Dispatch, Display, DisplayHandle, ListeningSocket, Resource, WEnum,
+};
+
+mod desktop;
+
+struct Connected;
+impl ClientData for Connected {
+    fn initialized(&self, _: ClientId) {}
+    fn disconnected(&self, _: ClientId, _: DisconnectReason) {}
+}
+
+struct Session {
+    display: Display<Compositor>,
+    socket: ListeningSocket,
+    compositor: Compositor,
+}
+
+struct Compositor {
+    window: Window,
+    presented: bool,
+    started: std::time::Instant,
+    desktop: desktop::Desktop,
+}
+
+struct Pool(std::fs::File);
+struct Buffer {
+    pool: Arc<Pool>,
+    offset: u64,
+    width: usize,
+    height: usize,
+    stride: usize,
+}
+
+#[derive(Default)]
+struct Pending {
+    buffer: Option<wl_buffer::WlBuffer>,
+    callbacks: Vec<wl_callback::WlCallback>,
+}
+
+type SurfaceState = std::sync::Mutex<Pending>;
+
+wayland_server::delegate_global_dispatch!(Compositor: [wl_compositor::WlCompositor: ()] => CompositorGlobals);
+wayland_server::delegate_global_dispatch!(Compositor: [wl_shm::WlShm: ()] => CompositorGlobals);
+
+struct CompositorGlobals;
+impl wayland_server::GlobalDispatch<wl_compositor::WlCompositor, (), Compositor>
+    for CompositorGlobals
+{
+    fn bind(
+        _: &mut Compositor,
+        _: &DisplayHandle,
+        _: &Client,
+        resource: wayland_server::New<wl_compositor::WlCompositor>,
+        _: &(),
+        init: &mut DataInit<'_, Compositor>,
+    ) {
+        init.init(resource, ());
+    }
+}
+impl wayland_server::GlobalDispatch<wl_shm::WlShm, (), Compositor> for CompositorGlobals {
+    fn bind(
+        _: &mut Compositor,
+        _: &DisplayHandle,
+        _: &Client,
+        resource: wayland_server::New<wl_shm::WlShm>,
+        _: &(),
+        init: &mut DataInit<'_, Compositor>,
+    ) {
+        let shm = init.init(resource, ());
+        shm.format(wl_shm::Format::Xrgb8888);
+        shm.format(wl_shm::Format::Argb8888);
+    }
+}
+
+impl Dispatch<wl_compositor::WlCompositor, ()> for Compositor {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &wl_compositor::WlCompositor,
+        request: wl_compositor::Request,
+        _: &(),
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        match request {
+            wl_compositor::Request::CreateSurface { id } => {
+                init.init(id, SurfaceState::default());
+            }
+            wl_compositor::Request::CreateRegion { id } => {
+                init.init(id, ());
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_shm::WlShm, ()> for Compositor {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        shm: &wl_shm::WlShm,
+        request: wl_shm::Request,
+        _: &(),
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        if let wl_shm::Request::CreatePool { id, fd, size } = request {
+            let file = std::fs::File::from(fd);
+            let valid = size > 0
+                && file
+                    .metadata()
+                    .is_ok_and(|metadata| metadata.is_file() && metadata.len() >= size as u64);
+            if !valid {
+                shm.post_error(wl_shm::Error::InvalidFd, "Invalid pool size");
+                return;
+            }
+            init.init(
+                id,
+                (
+                    Arc::new(Pool(file)),
+                    std::sync::atomic::AtomicI32::new(size),
+                ),
+            );
+        }
+    }
+}
+
+type PoolState = (Arc<Pool>, std::sync::atomic::AtomicI32);
+impl Dispatch<wl_shm_pool::WlShmPool, PoolState> for Compositor {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        pool: &wl_shm_pool::WlShmPool,
+        request: wl_shm_pool::Request,
+        data: &PoolState,
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        use std::sync::atomic::Ordering::Relaxed;
+        match request {
+            wl_shm_pool::Request::CreateBuffer {
+                id,
+                offset,
+                width,
+                height,
+                stride,
+                format,
+            } => {
+                if !matches!(
+                    format,
+                    WEnum::Value(wl_shm::Format::Xrgb8888 | wl_shm::Format::Argb8888)
+                ) {
+                    pool.post_error(
+                        wl_shm::Error::InvalidFormat,
+                        "Expected XRGB8888 or ARGB8888",
+                    );
+                    return;
+                }
+                let end = i64::from(offset) + i64::from(stride) * i64::from(height);
+                if offset < 0
+                    || !(1..=4096).contains(&width)
+                    || !(1..=4096).contains(&height)
+                    || stride < width * 4
+                    || end > i64::from(data.1.load(Relaxed))
+                {
+                    pool.post_error(wl_shm::Error::InvalidStride, "Invalid buffer geometry");
+                    return;
+                }
+                init.init(
+                    id,
+                    Buffer {
+                        pool: data.0.clone(),
+                        offset: offset as u64,
+                        width: width as usize,
+                        height: height as usize,
+                        stride: stride as usize,
+                    },
+                );
+            }
+            wl_shm_pool::Request::Resize { size } => {
+                if size < data.1.load(Relaxed) {
+                    pool.post_error(wl_shm::Error::InvalidFd, "Pool cannot shrink");
+                } else {
+                    data.1.store(size, Relaxed);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+wayland_server::delegate_dispatch!(Compositor: [wl_region::WlRegion: ()] => Ignore);
+wayland_server::delegate_dispatch!(Compositor: [wl_callback::WlCallback: ()] => Ignore);
+wayland_server::delegate_dispatch!(Compositor: [wl_buffer::WlBuffer: Buffer] => Ignore);
+struct Ignore;
+impl<I: Resource, D: 'static> Dispatch<I, D, Compositor> for Ignore {
+    fn request(
+        _: &mut Compositor,
+        _: &Client,
+        _: &I,
+        _: I::Request,
+        _: &D,
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Compositor>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_surface::WlSurface, SurfaceState> for Compositor {
+    fn destroyed(
+        state: &mut Self,
+        _: wayland_server::backend::ClientId,
+        surface: &wl_surface::WlSurface,
+        _: &SurfaceState,
+    ) {
+        state.desktop.remove(surface.id());
+    }
+
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        surface: &wl_surface::WlSurface,
+        request: wl_surface::Request,
+        data: &SurfaceState,
+        display: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        let mut pending = data.lock().unwrap();
+        match request {
+            wl_surface::Request::Attach { buffer, .. } => pending.buffer = buffer,
+            wl_surface::Request::Frame { callback } => {
+                pending.callbacks.push(init.init(callback, ()))
+            }
+            wl_surface::Request::Commit => {
+                let configured = state.desktop.commit(surface, pending.buffer.is_some());
+                let target = state
+                    .desktop
+                    .display_surface(surface)
+                    .filter(|s| configured || s.id() != surface.id());
+                if let Some(buffer) = pending.buffer.take().filter(Resource::is_alive) {
+                    if let (Some(data), Some(target)) = (buffer.data::<Buffer>(), target) {
+                        match state.window.present(data) {
+                            Ok(()) => {
+                                state.presented = true;
+                                state.desktop.focus(&target, data.width, data.height);
+                            }
+                            Err(error) => surface
+                                .post_error(wl_surface::Error::InvalidSize, error.to_string()),
+                        }
+                    }
+                    buffer.release();
+                }
+                let elapsed = state.started.elapsed().as_millis() as u32;
+                for callback in pending.callbacks.drain(..) {
+                    callback.done(elapsed);
+                    let _ = display
+                        .backend_handle()
+                        .destroy_object::<Self>(&callback.id());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[repr(C)]
+struct WindowBuffer {
+    width: i32,
+    height: i32,
+    stride: i32,
+    format: i32,
+    bits: *mut libc::c_void,
+    reserved: [u32; 6],
+}
+
+#[link(name = "android")]
+unsafe extern "C" {
+    fn ANativeWindow_fromSurface(
+        env: *mut jni::sys::JNIEnv,
+        surface: jni::sys::jobject,
+    ) -> *mut libc::c_void;
+    fn ANativeWindow_release(window: *mut libc::c_void);
+    fn ANativeWindow_setBuffersGeometry(
+        window: *mut libc::c_void,
+        width: i32,
+        height: i32,
+        format: i32,
+    ) -> i32;
+    fn ANativeWindow_lock(
+        window: *mut libc::c_void,
+        buffer: *mut WindowBuffer,
+        dirty: *mut libc::c_void,
+    ) -> i32;
+    fn ANativeWindow_unlockAndPost(window: *mut libc::c_void) -> i32;
+}
+
+struct Window(*mut libc::c_void);
+impl Drop for Window {
+    fn drop(&mut self) {
+        unsafe { ANativeWindow_release(self.0) };
+    }
+}
+impl Window {
+    fn present(&self, buffer: &Buffer) -> io::Result<()> {
+        let mut frame = vec![0; buffer.width * buffer.height * 4];
+        for (y, row) in frame.chunks_exact_mut(buffer.width * 4).enumerate() {
+            buffer
+                .pool
+                .0
+                .read_exact_at(row, buffer.offset + (y * buffer.stride) as u64)?;
+            for pixel in row.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+                pixel[3] = 255;
+            }
+        }
+        // Android stretches the fixed-size demo buffer to fit the SurfaceView.
+        let geometry = unsafe {
+            ANativeWindow_setBuffersGeometry(self.0, buffer.width as i32, buffer.height as i32, 1)
+        };
+        if geometry != 0 {
+            return Err(io::Error::other("Surface geometry rejected"));
+        }
+        let mut output = std::mem::MaybeUninit::uninit();
+        if unsafe { ANativeWindow_lock(self.0, output.as_mut_ptr(), std::ptr::null_mut()) } != 0 {
+            return Err(io::Error::other("Surface unavailable"));
+        }
+        let output = unsafe { output.assume_init() };
+        let valid = !output.bits.is_null()
+            && output.format == 1
+            && output.width as usize == buffer.width
+            && output.height as usize == buffer.height
+            && output.stride >= output.width;
+        if valid {
+            for (y, row) in frame.chunks_exact(buffer.width * 4).enumerate() {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        row.as_ptr(),
+                        output.bits.cast::<u8>().add(y * output.stride as usize * 4),
+                        row.len(),
+                    )
+                };
+            }
+        }
+        let posted = unsafe { ANativeWindow_unlockAndPost(self.0) };
+        if !valid || posted != 0 {
+            return Err(io::Error::other("Surface frame rejected"));
+        }
+        Ok(())
+    }
+}
+
+fn new_session(window: Window, path: &Path) -> Result<Session, Box<dyn std::error::Error>> {
+    let display = Display::<Compositor>::new()?;
+    display
+        .handle()
+        .create_global::<Compositor, wl_compositor::WlCompositor, _>(4, ());
+    display
+        .handle()
+        .create_global::<Compositor, wl_shm::WlShm, _>(1, ());
+    desktop::register(&display.handle());
+    let socket = ListeningSocket::bind_absolute(path.to_owned())?;
+    Ok(Session {
+        display,
+        socket,
+        compositor: Compositor {
+            window,
+            presented: false,
+            started: std::time::Instant::now(),
+            desktop: desktop::Desktop::default(),
+        },
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPreview_open(
+    mut env: JNIEnv,
+    _: JClass,
+    surface: JObject,
+    path: JString,
+) -> jlong {
+    let Ok(path) = env.get_string(&path) else {
+        return 0;
+    };
+    let path: String = path.into();
+    let window = unsafe { ANativeWindow_fromSurface(env.get_raw(), surface.as_raw()) };
+    if window.is_null() {
+        return 0;
+    }
+    match new_session(Window(window), Path::new(&path)) {
+        Ok(session) => Box::into_raw(Box::new(session)) as jlong,
+        Err(error) => {
+            let _ = env.throw_new("java/io/IOException", error.to_string());
+            0
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPreview_dispatch(
+    mut env: JNIEnv,
+    _: JClass,
+    handle: jlong,
+    kind: i32,
+    tap_x: jni::sys::jfloat,
+    tap_y: jni::sys::jfloat,
+) -> jboolean {
+    let session = unsafe { &mut *(handle as *mut Session) };
+    let result = (|| -> io::Result<()> {
+        let mut descriptors = [
+            libc::pollfd {
+                fd: session.socket.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: session.display.as_fd().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        if unsafe {
+            libc::poll(
+                descriptors.as_mut_ptr(),
+                descriptors.len() as _,
+                if kind < 0 { 16 } else { 0 },
+            )
+        } < 0
+        {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+        while let Some(stream) = session.socket.accept()? {
+            session
+                .display
+                .handle()
+                .insert_client(stream, Arc::new(Connected))?;
+        }
+        session.display.dispatch_clients(&mut session.compositor)?;
+        if kind >= 0 {
+            session.compositor.desktop.input(
+                kind,
+                tap_x,
+                tap_y,
+                session.compositor.started.elapsed().as_millis() as u32,
+            );
+        }
+        session.display.flush_clients()?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = env.throw_new("java/io/IOException", error.to_string());
+    }
+    session.compositor.presented as jboolean
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPreview_close(
+    _: JNIEnv,
+    _: JClass,
+    handle: jlong,
+) {
+    drop(unsafe { Box::from_raw(handle as *mut Session) });
+}

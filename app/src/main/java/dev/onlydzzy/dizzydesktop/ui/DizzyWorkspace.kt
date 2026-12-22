@@ -51,9 +51,9 @@ private val windowBoundsSaver = listSaver<WindowBounds?, Float>(
 @Composable
 fun DizzyWorkspace() {
     var windowOpen by rememberSaveable { mutableStateOf(false) }
-    var menu by rememberSaveable { mutableStateOf(false) }
+    var menu by rememberSaveable { mutableStateOf(true) }
     var search by rememberSaveable { mutableStateOf("") }
-    var welcome by rememberSaveable { mutableStateOf(true) }
+    var welcome by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf("Debian") }
     val context = LocalContext.current
     val manager = remember { DebianRuntimeManager(context.applicationContext) }
@@ -106,7 +106,7 @@ fun DizzyWorkspace() {
             }
             if (!welcome) run {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    Surface(Modifier.fillMaxWidth().height(54.dp), color = panel, border = BorderStroke(1.dp, neonPink)) {
+                    Surface(Modifier.fillMaxWidth().height(52.dp), color = panel, border = BorderStroke(1.dp, neonPink)) {
                         Row(Modifier.fillMaxSize().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("//", color = neonPink, style = MaterialTheme.typography.headlineSmall)
                             Text("Dizzy-Desktop", color = Color.White, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 12.dp))
@@ -115,8 +115,8 @@ fun DizzyWorkspace() {
                         }
                     }
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
-                        SystemWidget(systemSnapshot, Modifier.align(Alignment.BottomStart).padding(bottom = 24.dp))
-                        AssistantWidget(onOpen = { menu = true }, modifier = Modifier.align(Alignment.CenterEnd))
+                        SystemWidget(systemSnapshot, Modifier.align(Alignment.BottomStart).padding(start = 18.dp, bottom = 24.dp))
+                        AssistantWidget(onOpen = { menu = true }, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp))
                         if (windowOpen && maxWidth > 0.dp && maxHeight > 0.dp) {
                             val workspaceWidth = maxWidth.value
                             val workspaceHeight = maxHeight.value
@@ -166,25 +166,19 @@ fun DizzyWorkspace() {
                             )
                         }
                         if (menu) {
-                            Surface(Modifier.align(Alignment.Center).widthIn(max = 560.dp).fillMaxHeight(0.55f),
+                            Surface(Modifier.align(Alignment.Center).width(740.dp).fillMaxHeight(0.58f),
                                 shape = RoundedCornerShape(18.dp), color = panel, contentColor = Color.White) {
                                 Column(Modifier.padding(14.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Image(painterResource(R.drawable.dizzy_mascot), "Dizzy", Modifier.size(72.dp), contentScale = ContentScale.Fit)
-                                        Column(Modifier.padding(start = 10.dp)) {
-                                            Text("Dizzy", style = MaterialTheme.typography.titleLarge, color = Color(0xFFFFA3D5))
-                                            Text("Linux для телефона", color = Color.White)
-                                        }
-                                    }
                                     Text(">_  Команды", color = Color.White, style = MaterialTheme.typography.titleLarge)
                                     OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(top = 12.dp), singleLine = true,
                                         label = { Text("Поиск приложений") })
                                     val names = (listOf("Firefox ESR","Links","Debian","Устройство") + apps.keys.sorted()).distinct()
                                     val matches = names.filter { it.contains(search.trim(), ignoreCase = true) }
                                     LazyColumn(Modifier.weight(1f)) {
-                                        item { TextButton(onClick = { selected = "Terminal"; menu = false }, modifier = Modifier.fillMaxWidth()) { Text(">_   Открыть терминал", Modifier.fillMaxWidth()) } }
-                                        item { TextButton(onClick = { selected = "Files"; menu = false }, modifier = Modifier.fillMaxWidth()) { Text("▱   Открыть файлы", Modifier.fillMaxWidth()) } }
-                                        item { TextButton(onClick = { selected = "Debian"; windowOpen = true; menu = false }, modifier = Modifier.fillMaxWidth()) { Text("⚙   Настройки системы", Modifier.fillMaxWidth()) } }
+                                        item { TextButton(onClick = { selected = "Terminal"; menu = false }, modifier = Modifier.fillMaxWidth()) { Text(">_   Открыть терминал   ↵", Modifier.fillMaxWidth()) } }
+                                        item { TextButton(onClick = { selected = "Files"; menu = false }, modifier = Modifier.fillMaxWidth()) { Text("▱   Открыть файлы       →", Modifier.fillMaxWidth()) } }
+                                        item { TextButton(onClick = { selected = "Debian"; windowOpen = true; menu = false }, modifier = Modifier.fillMaxWidth()) { Text("⚙   Настройки системы  →", Modifier.fillMaxWidth()) } }
+                                        item { TextButton(onClick = { menu = false }, modifier = Modifier.fillMaxWidth()) { Text("▦   Запустить приложение →", Modifier.fillMaxWidth()) } }
                                         items(matches) { name ->
                                             TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
                                                 selected = name
@@ -248,7 +242,7 @@ private fun SystemMetric(label: String, value: String, fraction: Float, color: C
 
 @Composable
 private fun AssistantWidget(onOpen: () -> Unit, modifier: Modifier) {
-    Surface(modifier.width(72.dp).height(240.dp), color = Color(0xEE160B28), shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, Color(0xFF45F4D6))) {
+    Surface(modifier.width(74.dp).height(300.dp), color = Color(0xEE160B28), shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, Color(0xFF45F4D6))) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Image(painterResource(R.drawable.dizzy_mascot), "Dizzy", Modifier.size(66.dp), contentScale = ContentScale.Fit)
             TextButton(onClick = onOpen) { Text("‹", color = Color(0xFFFF43D0), style = MaterialTheme.typography.headlineLarge) }

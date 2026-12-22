@@ -1,7 +1,12 @@
 package dev.onlydzzy.dizzydesktop
 
-import android.graphics.Color
 import android.os.Bundle
+import android.hardware.display.DisplayManager
+import android.view.Display
+import android.app.Presentation
+import android.view.Gravity
+import android.widget.TextView
+import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -14,6 +19,19 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     internal var switchWindow: ((Boolean) -> Unit)? = null
+    private var externalPresentation: Presentation? = null
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = updateExternalDisplay()
+        override fun onDisplayRemoved(displayId: Int) = updateExternalDisplay()
+        override fun onDisplayChanged(displayId: Int) = Unit
+    }
+
+    private fun updateExternalDisplay() {
+        val manager = getSystemService(DisplayManager::class.java)
+        val display = manager.displays.firstOrNull { it.displayId != Display.DEFAULT_DISPLAY }
+        externalPresentation?.dismiss()
+        externalPresentation = display?.let { ExternalDesktopPresentation(this, it).also { presentation -> presentation.show() } }
+    }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if ((event.isAltPressed || event.isCtrlPressed) && event.keyCode == android.view.KeyEvent.KEYCODE_TAB) {
@@ -31,6 +49,29 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         setContent { DizzyTheme { DizzyWorkspace(this@MainActivity) } }
+        getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, null)
+        updateExternalDisplay()
         lifecycleScope.launch { GitHubUpdates.clearObsolete(applicationContext) }
+    }
+
+    override fun onDestroy() {
+        getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
+        externalPresentation?.dismiss()
+        super.onDestroy()
+    }
+}
+
+private class ExternalDesktopPresentation(context: android.content.Context, display: Display) : Presentation(context, display) {
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        val view = TextView(context).apply {
+            text = "// Dizzy Desktop\n\nВнешний рабочий стол подключён\nТелефон используется как тачпад и клавиатура"
+            textSize = 24f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(22, 15, 36))
+            gravity = Gravity.CENTER
+            setPadding(48, 48, 48, 48)
+        }
+        setContentView(view)
     }
 }

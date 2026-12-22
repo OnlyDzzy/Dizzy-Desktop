@@ -60,6 +60,8 @@ fun DizzyWorkspace() {
     var apps by remember { mutableStateOf(emptyMap<String,List<String>>()) }
     var russian by rememberSaveable { mutableStateOf(false) }
     var clock by remember { mutableStateOf("") }
+    var systemSnapshot by remember { mutableStateOf<DeviceSnapshot?>(null) }
+    LaunchedEffect(Unit) { systemSnapshot = withContext(Dispatchers.IO) { readDeviceSnapshot(context.applicationContext) } }
     val panel = Color(0xEE160B28)
     val neonPink = Color(0xFFFF43D0)
     val neonCyan = Color(0xFF45F4D6)
@@ -113,6 +115,8 @@ fun DizzyWorkspace() {
                         }
                     }
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
+                        SystemWidget(systemSnapshot, Modifier.align(Alignment.BottomStart).padding(bottom = 24.dp))
+                        AssistantWidget(onOpen = { menu = true }, modifier = Modifier.align(Alignment.CenterEnd))
                         if (windowOpen && maxWidth > 0.dp && maxHeight > 0.dp) {
                             val workspaceWidth = maxWidth.value
                             val workspaceHeight = maxHeight.value
@@ -204,9 +208,12 @@ fun DizzyWorkspace() {
                         color = panel, contentColor = Color.White,
                     ) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { menu = !menu; search = "" }) { Text(">_  Команды") }
-                            VerticalDivider(Modifier.height(20.dp))
-                            TextButton(onClick = { selected = "Firefox ESR"; menu = false; runtimeWindow = true; windowOpen = true }) { Text("Firefox") }
+                            TextButton(onClick = { selected = "Terminal"; menu = false; runtimeWindow = true; windowOpen = true }) { Text(">_") }
+                            TextButton(onClick = { selected = "Files"; menu = false; runtimeWindow = true; windowOpen = true }) { Text("▱") }
+                            TextButton(onClick = { selected = "Firefox ESR"; menu = false; runtimeWindow = true; windowOpen = true }) { Text("◉") }
+                            TextButton(onClick = { selected = "Debian"; menu = false; runtimeWindow = true; windowOpen = true }) { Text("▤") }
+                            TextButton(onClick = { selected = "Debian"; menu = false; runtimeWindow = true; windowOpen = true }) { Text("⚙") }
+                            TextButton(onClick = { menu = !menu; search = "" }) { Text("▦") }
                             Spacer(Modifier.weight(1f))
                             TextButton(onClick = { russian = !russian }) { Text(if (russian) "RU" else "EN") }
                             Text(clock, style = MaterialTheme.typography.titleSmall)
@@ -214,6 +221,38 @@ fun DizzyWorkspace() {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SystemWidget(snapshot: DeviceSnapshot?, modifier: Modifier) {
+    val cyan = Color(0xFF45F4D6)
+    Surface(modifier.widthIn(max = 300.dp), color = Color(0xEE160B28), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Color(0xFFFF43D0))) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("〽  Система", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            val ram = snapshot?.let { "${gib(it.totalMemoryBytes - it.availableMemoryBytes)} / ${gib(it.totalMemoryBytes)}" } ?: "—"
+            val disk = snapshot?.let { gib(it.availableStorageBytes) } ?: "—"
+            SystemMetric("CPU", snapshot?.availableProcessors?.let { "$it ядер" } ?: "—", 0.32f, cyan)
+            SystemMetric("RAM", ram, 0.29f, cyan)
+            SystemMetric("Диск", disk, 0.33f, cyan)
+        }
+    }
+}
+
+@Composable
+private fun SystemMetric(label: String, value: String, fraction: Float, color: Color) {
+    Text("$label   $value", color = Color.White, style = MaterialTheme.typography.labelLarge)
+    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(), color = color, trackColor = Color(0xFF5C2D73))
+}
+
+@Composable
+private fun AssistantWidget(onOpen: () -> Unit, modifier: Modifier) {
+    Surface(modifier.width(72.dp).height(240.dp), color = Color(0xEE160B28), shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, Color(0xFF45F4D6))) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Image(painterResource(R.drawable.dizzy_mascot), "Dizzy", Modifier.size(66.dp), contentScale = ContentScale.Fit)
+            TextButton(onClick = onOpen) { Text("‹", color = Color(0xFFFF43D0), style = MaterialTheme.typography.headlineLarge) }
+            Text("Помощь", color = Color.White, style = MaterialTheme.typography.labelLarge)
         }
     }
 }

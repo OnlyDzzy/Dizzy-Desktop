@@ -29,6 +29,7 @@ import kotlinx.coroutines.channels.Channel
 internal fun WaylandPreviewView(
     modifier: Modifier, desktopArgs: List<String>? = null, firefox: Boolean, russian: Boolean,
     manager: DebianRuntimeManager, active: Boolean,
+    onWindowAction: (Int) -> Unit,
     onReady: ((Boolean) -> Unit) -> Unit,
     onPresented: () -> Unit,
     onFailure: (String?) -> Unit,
@@ -40,6 +41,7 @@ internal fun WaylandPreviewView(
         val scale = (view.resources.displayMetrics.density / 1.65f).coerceAtLeast(1f)
         viewport.set(BrowserInput(if (focused) -2 else -3, view.width / scale, view.height / scale))
     }
+    val action by rememberUpdatedState(onWindowAction)
     val ru by rememberUpdatedState(russian)
     val scope = rememberCoroutineScope()
     val reportPresented by rememberUpdatedState(onPresented)
@@ -122,7 +124,13 @@ internal fun WaylandPreviewView(
                         moved = false
                     }
                     MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(startX-event.x) + kotlin.math.abs(startY-event.y) > 12) moved = true
-                    MotionEvent.ACTION_UP -> target.performClick()
+                    MotionEvent.ACTION_UP -> {
+                        target.performClick()
+                        if (!moved && firefox && desktopArgs == null && event.y / context.resources.displayMetrics.density in 22f..54f &&
+                            event.x in view.width * .19f..view.width * .83f) {
+                            context.getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
+                        }
+                    }
                 }
                 if (firefox && moved && event.actionMasked == MotionEvent.ACTION_MOVE && !event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) {
                     inputs.trySend(BrowserInput(0, -1f, (lastY - event.y) * 576 / view.height.coerceAtLeast(1)))
@@ -143,7 +151,9 @@ internal fun WaylandPreviewView(
                     val surface = Surface(texture)
                     session = scope.launch {
                         try {
-                            WaylandPreview.show(surface, firefox, desktopArgs, context.cacheDir, manager, inputs, viewport) {
+                            WaylandPreview.show(surface, firefox, desktopArgs, context.cacheDir, manager, inputs, viewport, { event ->
+                                withContext(Dispatchers.Main) { action(event) }
+                            }) {
                                 withContext(Dispatchers.Main) { reportPresented() }
                             }
                         } catch (cancelled: CancellationException) {

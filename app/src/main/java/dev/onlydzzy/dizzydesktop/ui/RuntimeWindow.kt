@@ -28,7 +28,11 @@ private fun StepRow(number: Int, active: Int, label: String) {
 }
 
 @Composable
-internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: List<String>?, russian: Boolean, toggleLayout: () -> Unit, active: Boolean, manager: DebianRuntimeManager, launchApp: (String) -> Unit, exclusive: Boolean) {
+internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: List<String>?, russian: Boolean, toggleLayout: () -> Unit, active: Boolean, manager: DebianRuntimeManager, launchApp: (String) -> Unit, exclusive: Boolean, task: DesktopTask, stack: WindowStack) {
+    if (initial == "Files") {
+        ProfileBrowser(manager)
+        return
+    }
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf(manager.status()) }
     var busy by remember { mutableStateOf(false) }
@@ -43,13 +47,13 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var apps by remember { mutableStateOf(emptyList<DebianApp>()) }
     var appCategory by remember { mutableStateOf("Все") }
     var showApps by remember { mutableStateOf(false) }
-    var showFiles by remember { mutableStateOf(initial == "Files") }
+
     LaunchedEffect(status.installed, showApps) { if (status.installed) apps = withContext(kotlinx.coroutines.Dispatchers.IO) { manager.desktopApplications() } }
     var framePresented by remember { mutableStateOf(false) }
     var keyboard by remember { mutableStateOf<(Boolean) -> Unit>({}) }
     Surface(modifier, color = Color(0xff160f24)) {
         Column(Modifier.fillMaxSize()) {
-            if (waylandOpen) {
+            if (waylandOpen && initial != "Firefox ESR") {
                 Row(Modifier.fillMaxWidth().height(32.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     if (desktopArgs == null) TextButton(enabled = framePresented, onClick = { keyboard(true) }, contentPadding = PaddingValues(0.dp)) { Text("URL") }
                     if (firefox) TextButton(onClick = toggleLayout, contentPadding = PaddingValues(0.dp)) { Text(if (russian) "RU" else "EN") }
@@ -62,10 +66,18 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                     WaylandPreviewView(
                         Modifier.fillMaxSize(), active = active,
                         firefox = firefox, russian = russian, desktopArgs = desktopArgs,
+                        onWindowAction = { event ->
+                            when (event) {
+                                2 -> task.minimized = true
+                                3 -> task.maximized = !task.maximized
+                                4 -> stack.close(task)
+                            }
+                        },
                         onReady = { keyboard = it },
                         manager = manager,
                         onPresented = { framePresented = true },
                         onFailure = { message ->
+                            task.clientChrome = false
                             waylandOpen = false
                             error = message ?: defaultError
                         },
@@ -82,8 +94,8 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
             } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.debian_runtime_title), style = MaterialTheme.typography.titleLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(showApps, { showApps = true; showFiles = false }, label = { Text("Приложения") })
-                    FilterChip(showFiles, { showFiles = true; showApps = false }, label = { Text("Файлы") })
+                    FilterChip(showApps, { showApps = true }, label = { Text("Приложения") })
+                    FilterChip(false, { launchApp("Files") }, label = { Text("Файлы") })
                 }
                 if (showApps && status.installed) {
                     val categories = listOf("Все") + apps.map { it.category }.distinct().sorted()
@@ -97,10 +109,6 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                                 scope.launch { try { manager.removePackage(app.id) { installMessage = it }; apps = manager.desktopApplications() } catch (e: Exception) { error = e.message } finally { busy = false } }
                             }) { Text("Удалить") } })
                     }
-                }
-                if (showFiles && status.installed) {
-                    Text("/home/dizzy", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.secondary)
-                    manager.profileFiles().forEach { file -> ListItem(headlineContent = { Text(if (file.directory) "▣ ${file.name}" else file.name) }, supportingContent = { if (!file.directory) Text("${file.size} байт") }) }
                 }
                 if (!status.installed) {
                     Text("Dizzy Desktop Shell", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.secondary)

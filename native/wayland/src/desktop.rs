@@ -19,6 +19,7 @@ pub(crate) struct Desktop {
     serial: u32,
     viewport: Option<(i32, i32)>,
     inactive: bool,
+    pub window_action: i32,
 }
 
 struct Role {
@@ -355,14 +356,30 @@ impl Dispatch<xdg_surface::XdgSurface, ObjectId> for Compositor {
 
 impl Dispatch<xdg_toplevel::XdgToplevel, ObjectId> for Compositor {
     fn request(
-        _: &mut Self,
+        state: &mut Self,
         _: &Client,
         _: &xdg_toplevel::XdgToplevel,
-        _: xdg_toplevel::Request,
-        _: &ObjectId,
+        request: xdg_toplevel::Request,
+        surface: &ObjectId,
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
+        // Only accept requests from a mapped client, not startup state hints.
+        if state
+            .desktop
+            .focus
+            .as_ref()
+            .is_some_and(|(s, ..)| s.id() == *surface)
+        {
+            match request {
+                xdg_toplevel::Request::SetMinimized => state.desktop.window_action = 2,
+                xdg_toplevel::Request::SetMaximized | xdg_toplevel::Request::UnsetMaximized => {
+                    state.desktop.window_action = 3
+                }
+                xdg_toplevel::Request::Destroy => state.desktop.window_action = 4,
+                _ => {}
+            }
+        }
     }
 }
 

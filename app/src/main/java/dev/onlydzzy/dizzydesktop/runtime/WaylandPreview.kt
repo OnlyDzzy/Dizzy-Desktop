@@ -35,6 +35,7 @@ internal object WaylandPreview {
         manager: DebianRuntimeManager,
         inputs: Channel<BrowserInput>,
         viewport: java.util.concurrent.atomic.AtomicReference<BrowserInput>,
+        onWindowAction: suspend (Int) -> Unit,
         onPresented: suspend () -> Unit,
     ) =
         withContext(Dispatchers.IO) {
@@ -48,15 +49,20 @@ internal object WaylandPreview {
                     val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs) else if (firefox) manager.launchFirefox(directory) else manager.launchWaylandClient(directory)
                     client = running
                     var sent: BrowserInput? = null
-                    fun syncWindow() {
+                    suspend fun pump(kind: Int, x: Float, y: Float): Boolean {
+                        val event = dispatch(handle, kind, x, y)
+                        if (event > 1) onWindowAction(event)
+                        return event == 1
+                    }
+                    suspend fun syncWindow() {
                         val target = viewport.get() ?: return
                         if (target != sent) {
-                            dispatch(handle, target.kind, target.x, target.y)
+                            pump(target.kind, target.x, target.y)
                             sent = target
                         }
                     }
                     syncWindow()
-                    fun checkClient() {
+                    suspend fun checkClient() {
                         syncWindow()
                         check(running.isAlive) {
                             val log = File(directory, "client.log").inputStream().use {
@@ -67,7 +73,7 @@ internal object WaylandPreview {
                         }
                     }
                     check(withTimeoutOrNull(if (firefox) 180_000 else 8_000) {
-                        while (!dispatch(handle, -1, -1f, -1f)) {
+                        while (!pump(-1, -1f, -1f)) {
                             checkClient()
                             currentCoroutineContext().ensureActive()
                         }
@@ -78,7 +84,7 @@ internal object WaylandPreview {
                         currentCoroutineContext().ensureActive()
                         checkClient()
                         val input = inputs.tryReceive().getOrNull()
-                        dispatch(handle, input?.kind ?: -1, input?.x ?: 0f, input?.y ?: 0f)
+                        pump(input?.kind ?: -1, input?.x ?: 0f, input?.y ?: 0f)
                     }
                 } finally {
                     // Closing the display disconnects the Linux client.
@@ -95,6 +101,6 @@ internal object WaylandPreview {
         }
 
     @JvmStatic private external fun open(surface: Surface, path: String): Long
-    @JvmStatic private external fun dispatch(handle: Long, kind: Int, tapX: Float, tapY: Float): Boolean
+    @JvmStatic private external fun dispatch(handle: Long, kind: Int, tapX: Float, tapY: Float): Int
     @JvmStatic private external fun close(handle: Long)
 }

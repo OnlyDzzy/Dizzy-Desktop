@@ -3,6 +3,7 @@ package dev.onlydzzy.dizzydesktop.ui
 import androidx.compose.runtime.*
 
 internal class DesktopTask(val name: String, val args: List<String>?, val slot: Int) {
+    var clientChrome by mutableStateOf(name == "Firefox ESR")
     var bounds by mutableStateOf<WindowBounds?>(null)
     var maximized by mutableStateOf(false)
     var minimized by mutableStateOf(false)

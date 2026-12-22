@@ -81,7 +81,7 @@ fun DizzyWorkspace() {
                                     if (task.name == "Устройство") {
                                         DeviceContent()
                                     } else RuntimeWindow(Modifier.fillMaxSize(), task.name, task.args, russian,
-                                        { russian = !russian }, active, manager, ::launchItem, stack.tasks.size == 1)
+                                        { russian = !russian }, active, manager, ::launchItem, stack.tasks.size == 1, task, stack)
                                 }
                             }
                         }

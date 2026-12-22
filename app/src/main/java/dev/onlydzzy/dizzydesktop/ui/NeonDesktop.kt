@@ -92,7 +92,7 @@ private val glyphs = listOf(
 ).map(::path)
 
 @Composable
-private fun Glyph(id: Int, tint: Color, side: Dp) {
+internal fun Glyph(id: Int, tint: Color, side: Dp) {
     Canvas(Modifier.size(side)) {
         scale(size.width/32f,size.height/32f,Offset.Zero) {
             drawPath(glyphs[id],tint,style=if(id==2) Fill else Stroke(2.2f,cap=StrokeCap.Round,join=StrokeJoin.Round))

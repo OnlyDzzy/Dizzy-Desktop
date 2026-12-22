@@ -44,14 +44,27 @@ internal fun DesktopFrame(task: DesktopTask, stack: WindowStack, w: Float, h: Fl
         .size(frame.width.dp, frame.height.dp)
         .then(if (task.minimized) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
         .clip(shape).background(Color(0xff1a102a)).border(1.dp,accent,shape)
-        .pointerInput(task) {
+        .pointerInput(task,w,h) {
             awaitEachGesture {
-                awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
+                val down = awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
                 currentFocus()
+                if (task.clientChrome && !task.maximized && down.position.y < 21.dp.toPx()) {
+                    var moving = false
+                    do {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.first()
+                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moving = true
+                        if (moving) {
+                            val delta = change.positionChange()
+                            change.consume()
+                            val old = task.frame(w,h)
+                            task.bounds = old.copy(x=old.x+delta.x/density,y=old.y+delta.y/density).fit(w,h)
+                        }
+                    } while (change.pressed)
+                }
             }
         }) {
         Column(Modifier.fillMaxSize().padding(1.dp)) {
-            Row(Modifier.fillMaxWidth().height(36.dp).background(if(active) Color(0xff42204c) else Color(0xff281c35)),
+            if (!task.clientChrome) Row(Modifier.fillMaxWidth().height(36.dp).background(if(active) Color(0xff42204c) else Color(0xff281c35)),
                 verticalAlignment=Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).fillMaxHeight().drag(false).padding(start=12.dp),contentAlignment=Alignment.CenterStart) {
                     Text(title,color=Color.White,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)

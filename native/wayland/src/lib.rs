@@ -1,5 +1,5 @@
 use jni::objects::{JClass, JObject, JString};
-use jni::sys::{jboolean, jlong};
+use jni::sys::jlong;
 use jni::JNIEnv;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd};
@@ -416,7 +416,7 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
     kind: i32,
     tap_x: jni::sys::jfloat,
     tap_y: jni::sys::jfloat,
-) -> jboolean {
+) -> i32 {
     let session = unsafe { &mut *(handle as *mut Session) };
     let result = (|| -> io::Result<()> {
         let mut descriptors = [
@@ -451,7 +451,10 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
                 .insert_client(stream, Arc::new(Connected))?;
         }
         if kind == -2 || kind == -3 {
-            session.compositor.desktop.update_window(tap_x as i32, tap_y as i32, kind == -2);
+            session
+                .compositor
+                .desktop
+                .update_window(tap_x as i32, tap_y as i32, kind == -2);
         }
         session.display.dispatch_clients(&mut session.compositor)?;
         session.compositor.desktop.configure_windows();
@@ -469,7 +472,12 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
     if let Err(error) = result {
         let _ = env.throw_new("java/io/IOException", error.to_string());
     }
-    session.compositor.presented as jboolean
+    let action = std::mem::take(&mut session.compositor.desktop.window_action);
+    if action != 0 {
+        action
+    } else {
+        session.compositor.presented as i32
+    }
 }
 
 #[no_mangle]

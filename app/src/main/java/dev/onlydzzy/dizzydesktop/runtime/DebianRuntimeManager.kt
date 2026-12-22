@@ -95,6 +95,7 @@ class DebianRuntimeManager(private val context: Context) {
             "-0",
             "-R", rootfs.absolutePath,
             "-b", "${userHome.absolutePath}:/root",
+            "-b", "${userHome.absolutePath}:/home/dizzy",
             *bindings.toTypedArray(),
             *command.toTypedArray(),
         ).apply {
@@ -137,13 +138,7 @@ class DebianRuntimeManager(private val context: Context) {
         else -> "Система"
     }
 
-    fun profileFiles(relative: String = ""): List<DizzyFile> {
-        ensureProfile()
-        val base = File(userHome, relative).canonicalFile
-        check(base.path.startsWith(userHome.canonicalPath))
-        return base.listFiles().orEmpty().sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })
-            .map { DizzyFile(it.name, it.isDirectory, it.length()) }
-    }
+    internal val files = ProfileStorage(userHome)
 
     suspend fun removePackage(name: String, progress: suspend (String) -> Unit = {}) = withContext(Dispatchers.IO) {
         require(name.matches(Regex("[a-z0-9][a-z0-9+.-]+"))) { "Недопустимое имя пакета" }

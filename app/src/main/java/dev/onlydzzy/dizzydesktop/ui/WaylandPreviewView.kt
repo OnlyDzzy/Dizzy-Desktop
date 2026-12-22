@@ -4,8 +4,10 @@ import android.view.KeyEvent
 import android.view.inputmethod.*
 import android.text.InputType
 import dev.onlydzzy.dizzydesktop.runtime.BrowserInput
-import android.view.SurfaceHolder
-import android.view.SurfaceView
+import android.view.TextureView
+import android.view.Surface
+import android.graphics.SurfaceTexture
+import java.util.concurrent.atomic.AtomicReference
 import android.view.MotionEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,18 +28,25 @@ import kotlinx.coroutines.channels.Channel
 @Composable
 internal fun WaylandPreviewView(
     modifier: Modifier, desktopArgs: List<String>? = null, firefox: Boolean, russian: Boolean,
-    manager: DebianRuntimeManager,
+    manager: DebianRuntimeManager, active: Boolean,
     onReady: ((Boolean) -> Unit) -> Unit,
     onPresented: () -> Unit,
     onFailure: (String?) -> Unit,
 ) {
+    val focused by rememberUpdatedState(active)
+    val viewport = androidx.compose.runtime.remember { AtomicReference<BrowserInput>() }
+    fun updateViewport(view: TextureView) {
+        if (view.width <= 0 || view.height <= 0) return
+        val scale = (view.resources.displayMetrics.density / 1.65f).coerceAtLeast(1f)
+        viewport.set(BrowserInput(if (focused) -2 else -3, view.width / scale, view.height / scale))
+    }
     val ru by rememberUpdatedState(russian)
     val scope = rememberCoroutineScope()
     val reportPresented by rememberUpdatedState(onPresented)
     val reportFailure by rememberUpdatedState(onFailure)
     AndroidView(modifier = modifier, factory = { context ->
         val inputs = Channel<BrowserInput>(256)
-        fun key(code: Int) = inputs.trySend(BrowserInput(2 + code)).isSuccess
+        fun key(code: Int) = focused && inputs.trySend(BrowserInput(2 + code)).isSuccess
         fun type(text: CharSequence): Boolean {
             val plain = "1234567890-=  qwertyuiop[]  asdfghjkl;'` \\zxcvbnm,./"
             val shifted = "!@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:\"~ |ZXCVBNM<>?"
@@ -56,7 +65,7 @@ internal fun WaylandPreviewView(
                 }
             }
         }
-        object : SurfaceView(context) {
+        object : TextureView(context) {
             override fun onCheckIsTextEditor() = true
             override fun onCreateInputConnection(info: EditorInfo): InputConnection {
                 info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -82,17 +91,18 @@ internal fun WaylandPreviewView(
                 else -> type(event.unicodeChar.toChar().toString()) || super.onKeyDown(code, event)
             }
         }.also { view ->
+            view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateViewport(view) }
             view.isFocusableInTouchMode = true
             view.contentDescription = context.getString(R.string.wayland_surface)
             fun pointer(event: MotionEvent, click: Boolean) {
-                if (view.width > 0 && view.height > 0) {
+                if (focused && view.width > 0 && view.height > 0) {
                     inputs.trySend(BrowserInput(if (click) 1 else 0,
                         (event.x / view.width).coerceIn(0f, 1f),
                         (event.y / view.height).coerceIn(0f, 1f)))
                 }
             }
             view.setOnGenericMotionListener { _, event ->
-                if (firefox && event.actionMasked == MotionEvent.ACTION_SCROLL) {
+                if (focused && firefox && event.actionMasked == MotionEvent.ACTION_SCROLL) {
                     inputs.trySend(BrowserInput(0, -1f, -event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 32))
                     true
                 } else false
@@ -126,13 +136,14 @@ internal fun WaylandPreviewView(
                 if (address) key(if (firefox) 1024 + 38 else 34)
                 context.getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
             }
-            view.holder.addCallback(object : SurfaceHolder.Callback {
+            view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 private var session: Job? = null
 
-                override fun surfaceCreated(holder: SurfaceHolder) {
+                override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                    val surface = Surface(texture)
                     session = scope.launch {
                         try {
-                            WaylandPreview.show(holder.surface, firefox, desktopArgs, context.cacheDir, manager, inputs) {
+                            WaylandPreview.show(surface, firefox, desktopArgs, context.cacheDir, manager, inputs, viewport) {
                                 withContext(Dispatchers.Main) { reportPresented() }
                             }
                         } catch (cancelled: CancellationException) {
@@ -142,15 +153,19 @@ internal fun WaylandPreviewView(
                         } catch (error: UnsatisfiedLinkError) {
                             reportFailure(error.message)
                         }
-                    }
+                    }.also { job -> job.invokeOnCompletion { surface.release() } }
                 }
 
-                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-
-                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+                override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+                override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
                     session?.cancel()
+                    return true
                 }
-            })
+            }
         }
+    }, update = { view ->
+        if (active) view.requestFocus() else view.clearFocus()
+        updateViewport(view)
     })
 }

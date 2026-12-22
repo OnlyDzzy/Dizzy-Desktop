@@ -2,38 +2,24 @@ package dev.onlydzzy.dizzydesktop.ui
 
 import android.util.Log
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeManager
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.onlydzzy.dizzydesktop.BuildConfig
 import dev.onlydzzy.dizzydesktop.R
@@ -41,35 +27,20 @@ import dev.onlydzzy.dizzydesktop.device.DeviceSnapshot
 import dev.onlydzzy.dizzydesktop.device.readDeviceSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
-
-private val windowBoundsSaver = listSaver<WindowBounds?, Float>(
-    save = { bounds -> bounds?.let { listOf(it.x, it.y, it.width, it.height) }.orEmpty() },
-    restore = { if (it.size == 4) WindowBounds(it[0], it[1], it[2], it[3]) else null },
-)
 
 @Composable
 fun DizzyWorkspace() {
-    var windowOpen by rememberSaveable { mutableStateOf(false) }
+    val stack = remember { WindowStack() }
     var menu by rememberSaveable { mutableStateOf(true) }
     var search by rememberSaveable { mutableStateOf("") }
     var welcome by rememberSaveable { mutableStateOf(false) }
-    var selected by rememberSaveable { mutableStateOf("Debian") }
+
     val context = LocalContext.current
     val manager = remember { DebianRuntimeManager(context.applicationContext) }
     var apps by remember { mutableStateOf(emptyMap<String,List<String>>()) }
     var russian by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(menu, selected) { apps = withContext(Dispatchers.IO) { manager.desktopApps() } }
-    var runtimeWindow by rememberSaveable { mutableStateOf(true) }
-    var openWindows by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    var expanded by remember { mutableStateOf(false) }
-    var windowBounds by rememberSaveable(stateSaver = windowBoundsSaver) {
-        mutableStateOf<WindowBounds?>(null)
-    }
-    BackHandler(enabled = windowOpen) {
-        expanded = false
-        windowOpen = false
-    }
+    LaunchedEffect(menu, stack.tasks.size) { apps = withContext(Dispatchers.IO) { manager.desktopApps() } }
+    BackHandler(enabled = stack.active != null) { stack.active?.minimized = true }
     BackHandler(enabled = menu) { menu = false }
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.background) {
@@ -91,12 +62,8 @@ fun DizzyWorkspace() {
             if (!welcome) run {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     fun launchItem(name: String) {
-                        if (windowOpen && runtimeWindow && selected in apps && selected != name && selected !in openWindows) {
-                            openWindows = openWindows + selected
-                        }
-                        selected = name
-                        runtimeWindow = name != "Устройство"
-                        windowOpen = true
+                        val target = if (name != "Устройство" && !manager.installed()) "Debian" else name
+                        stack.open(target, apps[target])
                         menu = false
                         search = ""
                     }
@@ -105,61 +72,26 @@ fun DizzyWorkspace() {
                             LiveMonitor(Modifier.align(Alignment.BottomStart).widthIn(max = maxWidth * 0.27f).padding(start = 12.dp, bottom = 8.dp))
                             AssistantTab({ menu = !menu }, Modifier.align(Alignment.CenterEnd))
                         }
-                        if (windowOpen && maxWidth > 0.dp && maxHeight > 0.dp) {
-                            val workspaceWidth = maxWidth.value
-                            val workspaceHeight = maxHeight.value
-                            val density = LocalDensity.current.density
-                            val initial = WindowBounds.centered(workspaceWidth, workspaceHeight)
-                            fun currentBounds() =
-                                (windowBounds ?: initial).fit(workspaceWidth, workspaceHeight)
-                            val bounds = currentBounds()
-                            if (runtimeWindow) {
-                                key(selected) { RuntimeWindow(initial = selected, desktopArgs = apps[selected], russian = russian,
-                                    toggleLayout = { russian = !russian },
-                                    onExpand = { expanded = it },
-                                    modifier = if (expanded) Modifier.fillMaxSize() else Modifier.offset {
-                                        IntOffset((bounds.x * density).roundToInt(), (bounds.y * density).roundToInt())
-                                    }.size(bounds.width.dp, bounds.height.dp),
-                                    onClose = { expanded = false; windowOpen = false; runtimeWindow = false },
-                                )
+                        val w = maxWidth.value
+                        val h = maxHeight.value
+                        stack.tasks.forEach { task ->
+                            key(task) {
+                                val active = stack.active === task && !menu
+                                DesktopFrame(task, stack, w, h, active, { menu = false; stack.raise(task) }) {
+                                    if (task.name == "Устройство") {
+                                        DeviceContent()
+                                    } else RuntimeWindow(Modifier.fillMaxSize(), task.name, task.args, russian,
+                                        { russian = !russian }, active, manager, ::launchItem, stack.tasks.size == 1)
                                 }
-                                openWindows.filter { it != selected }.forEachIndexed { index, name ->
-                                    val offset = 28.dp * (index + 1)
-                                    key(name) { RuntimeWindow(initial = name, desktopArgs = apps[name], russian = russian,
-                                        toggleLayout = { russian = !russian }, onExpand = {},
-                                        modifier = Modifier.offset(offset, offset).fillMaxWidth(0.82f).fillMaxHeight(0.76f),
-                                        onClose = { openWindows = openWindows.filterNot { it == name } }) }
-                                }
-                            } else DeviceWindow(
-                                modifier = Modifier.offset {
-                                    IntOffset(
-                                        (bounds.x * density).roundToInt(),
-                                        (bounds.y * density).roundToInt(),
-                                    )
-                                }.size(bounds.width.dp, bounds.height.dp),
-                                onMove = { delta ->
-                                    val current = currentBounds()
-                                    windowBounds = current.copy(
-                                        x = current.x + delta.x / density,
-                                        y = current.y + delta.y / density,
-                                    ).fit(workspaceWidth, workspaceHeight)
-                                },
-                                onResize = { delta ->
-                                    windowBounds = currentBounds().resize(
-                                        delta.x / density, delta.y / density,
-                                        workspaceWidth, workspaceHeight,
-                                    )
-                                },
-                                onClose = { windowOpen = false },
-                            )
+                            }
                         }
                         if (menu) {
                             CommandPanel(search, { search = it }, apps.keys, ::launchItem,
-                                { menu = false }, Modifier.align(Alignment.Center))
+                                { menu = false }, Modifier.align(Alignment.Center).zIndex(10000f))
                         }
                     }
-                    if (!expanded && WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
-                        NeonDock(if (menu) "Команды" else if (windowOpen) selected else "",
+                    if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+                        NeonDock(if (menu) "Команды" else stack.active?.name.orEmpty(), stack.tasks.map { it.name },
                             Modifier.align(Alignment.CenterHorizontally).padding(bottom = 6.dp)) {
                             if (it == "Команды") {
                                 menu = !menu
@@ -174,12 +106,7 @@ fun DizzyWorkspace() {
 }
 
 @Composable
-private fun DeviceWindow(
-    modifier: Modifier,
-    onMove: (Offset) -> Unit,
-    onResize: (Offset) -> Unit,
-    onClose: () -> Unit,
-) {
+private fun DeviceContent() {
     val context = LocalContext.current.applicationContext
     var snapshot by remember { mutableStateOf<DeviceSnapshot?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -199,81 +126,16 @@ private fun DeviceWindow(
         }
     }
     val colors = MaterialTheme.colorScheme
-    val moveWindow by rememberUpdatedState(onMove)
-    val resizeWindow by rememberUpdatedState(onResize)
-    val resizeLabel = stringResource(R.string.resize_window)
-    Surface(
-        modifier,
-        shape = CutCornerShape(topEnd = 16.dp, bottomStart = 16.dp),
-        border = BorderStroke(1.dp, colors.primary),
-    ) {
-        Box {
-            Column(Modifier.fillMaxSize()) {
-                Surface(color = colors.surfaceVariant) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            Modifier.weight(1f).heightIn(min = 48.dp).pointerInput(Unit) {
-                                detectDragGestures { change, delta ->
-                                    change.consume()
-                                    moveWindow(delta)
-                                }
-                            },
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Text(
-                                stringResource(R.string.device),
-                                color = colors.secondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                failed = false
-                                refreshing = true
-                                request++
-                            },
-                            enabled = !refreshing,
-                        ) { Text(stringResource(R.string.refresh)) }
-                        TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
-                    }
-                }
-                Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                        .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 48.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    UpdateButton()
-                    if (refreshing) Text(stringResource(R.string.loading))
-                    if (failed) Text(stringResource(R.string.read_failed), color = colors.error)
-                    snapshot?.let { DeviceDetails(it) }
-                }
-            }
-            Canvas(
-                Modifier.align(Alignment.BottomEnd).size(48.dp)
-                    .semantics { contentDescription = resizeLabel }
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, delta ->
-                            change.consume()
-                            resizeWindow(delta)
-                        }
-                    },
-            ) {
-                val end = 10.dp.toPx()
-                for (length in 1..3) {
-                    val start = end + length * 6.dp.toPx()
-                    drawLine(
-                        colors.primary,
-                        Offset(size.width - start, size.height - end),
-                        Offset(size.width - end, size.height - start),
-                        strokeWidth = 2.dp.toPx(),
-                    )
-                }
-            }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Dizzy Desktop ${BuildConfig.VERSION_NAME}")
+        UpdateButton()
+        TextButton(onClick = { failed=false; refreshing=true; request++ }, enabled = !refreshing) {
+            Text(stringResource(R.string.refresh))
         }
+        if (refreshing) Text(stringResource(R.string.loading))
+        if (failed) Text(stringResource(R.string.read_failed), color = colors.error)
+        snapshot?.let { DeviceDetails(it) }
     }
 }
 

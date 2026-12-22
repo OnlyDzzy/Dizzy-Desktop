@@ -101,7 +101,7 @@ private fun Glyph(id: Int, tint: Color, side: Dp) {
 }
 
 @Composable
-internal fun NeonDock(active: String, modifier: Modifier, launch: (String)->Unit) {
+internal fun NeonDock(active: String, running: List<String>, modifier: Modifier, launch: (String)->Unit) {
     val names = listOf("Terminal","Files","Firefox ESR","Debian","Устройство","Команды")
     val labels = listOf("Терминал","Файлы","Firefox ESR","Debian","Настройки системы","Команды")
     Row(modifier.glass(16).horizontalScroll(rememberScrollState()).padding(horizontal=14.dp)) {
@@ -111,8 +111,14 @@ internal fun NeonDock(active: String, modifier: Modifier, launch: (String)->Unit
                 Box(if(i==0) Modifier.border(1.6.dp,ice,RoundedCornerShape(6.dp)).padding(horizontal=4.dp) else Modifier) {
                     Glyph(i,listOf(Color.White,pink,pink,lilac,ice,lilac)[i],if(i==5) 25.dp else 29.dp)
                 }
-                if((active==name && i!=5) || (i==0 && active=="Команды"))
-                    Spacer(Modifier.align(Alignment.BottomCenter).offset(y=(-3).dp).size(19.dp,3.dp).background(ice,RoundedCornerShape(2.dp)))
+                if(active==name || name in running)
+                    Spacer(Modifier.align(Alignment.BottomCenter).offset(y=(-3).dp).size(19.dp,3.dp).background(if(active==name) ice else pink,RoundedCornerShape(2.dp)))
+            }
+        }
+        running.filterNot { it in names }.forEach { name ->
+            Box(Modifier.height(54.dp).widthIn(max=120.dp).clickable { launch(name) }.padding(horizontal=10.dp),
+                contentAlignment=Alignment.Center) {
+                Text(name,color=if(name==active) ice else pink,maxLines=1)
             }
         }
     }

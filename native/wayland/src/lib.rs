@@ -435,7 +435,7 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
             libc::poll(
                 descriptors.as_mut_ptr(),
                 descriptors.len() as _,
-                if kind < 0 { 16 } else { 0 },
+                if kind == -1 { 16 } else { 0 },
             )
         } < 0
         {
@@ -450,7 +450,11 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
                 .handle()
                 .insert_client(stream, Arc::new(Connected))?;
         }
+        if kind == -2 || kind == -3 {
+            session.compositor.desktop.update_window(tap_x as i32, tap_y as i32, kind == -2);
+        }
         session.display.dispatch_clients(&mut session.compositor)?;
+        session.compositor.desktop.configure_windows();
         if kind >= 0 {
             session.compositor.desktop.input(
                 kind,

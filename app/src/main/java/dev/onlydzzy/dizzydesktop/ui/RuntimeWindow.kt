@@ -6,8 +6,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -30,9 +28,7 @@ private fun StepRow(number: Int, active: Int, label: String) {
 }
 
 @Composable
-internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: List<String>?, russian: Boolean, toggleLayout: () -> Unit, onExpand: (Boolean) -> Unit, onClose: () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
-    val manager = remember { DebianRuntimeManager(context) }
+internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: List<String>?, russian: Boolean, toggleLayout: () -> Unit, active: Boolean, manager: DebianRuntimeManager, launchApp: (String) -> Unit, exclusive: Boolean) {
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf(manager.status()) }
     var busy by remember { mutableStateOf(false) }
@@ -40,11 +36,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var error by remember { mutableStateOf<String?>(null) }
     var commandOutput by remember { mutableStateOf<String?>(null) }
     var waylandOpen by remember { mutableStateOf(manager.installed() && initial !in listOf("Debian", "Files", "Terminal")) }
-    var firefox by remember { mutableStateOf(initial != "Links") }
-    DisposableEffect(waylandOpen, firefox) {
-        onExpand(waylandOpen && firefox)
-        onDispose { onExpand(false) }
-    }
+    val firefox = initial != "Links"
     var packageName by remember { mutableStateOf("") }
     var installStep by remember { mutableIntStateOf(if (manager.installed()) 3 else 1) }
     var installMessage by remember { mutableStateOf<String?>(null) }
@@ -55,24 +47,20 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     LaunchedEffect(status.installed, showApps) { if (status.installed) apps = withContext(kotlinx.coroutines.Dispatchers.IO) { manager.desktopApplications() } }
     var framePresented by remember { mutableStateOf(false) }
     var keyboard by remember { mutableStateOf<(Boolean) -> Unit>({}) }
-    Surface(modifier, shape = CutCornerShape(topEnd = 16.dp, bottomStart = 16.dp), border = BorderStroke(1.dp, Color(0xFFFF43D0)), color = Color(0xEE160B28)) {
+    Surface(modifier, color = Color(0xff160f24)) {
         Column(Modifier.fillMaxSize()) {
-            Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    if (waylandOpen) {
-                        TextButton(onClick = { if (initial == "Debian") waylandOpen = false else onClose() }) { Text(stringResource(R.string.wayland_stop)) }
-                        TextButton(enabled = framePresented, onClick = { keyboard(true) }) { Text("URL") }
-                        if (firefox) TextButton(onClick = toggleLayout) { Text(if (russian) "RU" else "EN") }
-                        TextButton(enabled = framePresented, onClick = { keyboard(false) }) { Text("Клавиши") }
-                    } else Text(stringResource(R.string.linux_runtime), color = MaterialTheme.colorScheme.secondary)
-                    TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
+            if (waylandOpen) {
+                Row(Modifier.fillMaxWidth().height(32.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    if (desktopArgs == null) TextButton(enabled = framePresented, onClick = { keyboard(true) }, contentPadding = PaddingValues(0.dp)) { Text("URL") }
+                    if (firefox) TextButton(onClick = toggleLayout, contentPadding = PaddingValues(0.dp)) { Text(if (russian) "RU" else "EN") }
+                    TextButton(enabled = framePresented, onClick = { keyboard(false) }, contentPadding = PaddingValues(0.dp)) { Text("Клавиши") }
                 }
             }
             if (waylandOpen) {
                 Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
                     val defaultError = stringResource(R.string.wayland_failed)
                     WaylandPreviewView(
-                        if (firefox) Modifier.aspectRatio(16f / 9f) else Modifier.fillMaxSize(),
+                        Modifier.fillMaxSize(), active = active,
                         firefox = firefox, russian = russian, desktopArgs = desktopArgs,
                         onReady = { keyboard = it },
                         manager = manager,
@@ -145,7 +133,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 if (busy) LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = !busy, onClick = {
+                    Button(enabled = exclusive && !status.installed && !busy, onClick = {
                         busy = true; progress = 0; error = null
                         scope.launch {
                             try { installStep = 2; status = manager.install { progress = it }; manager.ensureProfile(); installStep = 3; installMessage = "Профиль Dizzy создан" }
@@ -154,7 +142,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                             finally { busy = false }
                         }
                     }) { Text(stringResource(R.string.debian_install)) }
-                    TextButton(enabled = !busy && status.installed, onClick = { scope.launch { manager.remove(); status = manager.status() } }) {
+                    TextButton(enabled = exclusive && !busy && status.installed, onClick = { scope.launch { manager.remove(); status = manager.status() } }) {
                         Text(stringResource(R.string.debian_remove))
                     }
                     OutlinedButton(enabled = !busy && status.installed, onClick = {
@@ -170,16 +158,10 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(enabled = !busy && status.installed, onClick = {
-                        error = null
-                        firefox = true
-                        framePresented = false
-                        waylandOpen = true
+                        launchApp("Firefox ESR")
                     }) { Text("Firefox ESR") }
                     OutlinedButton(enabled = !busy && status.installed, onClick = {
-                        firefox = false
-                        error = null
-                        framePresented = false
-                        waylandOpen = true
+                        launchApp("Links")
                     }) { Text(stringResource(R.string.wayland_start)) }
                 }
                 commandOutput?.let {

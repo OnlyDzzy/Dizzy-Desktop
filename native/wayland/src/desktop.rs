@@ -17,6 +17,8 @@ pub(crate) struct Desktop {
     pointers: Vec<wl_pointer::WlPointer>,
     focus: Option<(wl_surface::WlSurface, usize, usize)>,
     serial: u32,
+    viewport: Option<(i32, i32)>,
+    inactive: bool,
 }
 
 struct Role {
@@ -24,12 +26,89 @@ struct Role {
     toplevel: Option<xdg_toplevel::XdgToplevel>,
     pending_serial: Option<u32>,
     configured: bool,
+    sent: Option<(i32, i32, bool)>,
+}
+
+impl Role {
+    fn configure(
+        &mut self,
+        window: xdg_toplevel::XdgToplevel,
+        serial: u32,
+        target: (i32, i32, bool),
+    ) {
+        let (width, height, active) = target;
+        let mut states = (xdg_toplevel::State::Maximized as u32)
+            .to_ne_bytes()
+            .to_vec();
+        if active {
+            states.extend((xdg_toplevel::State::Activated as u32).to_ne_bytes());
+        }
+        window.configure(width, height, states);
+        self.shell.configure(serial);
+        self.pending_serial = Some(serial);
+        self.sent = Some(target);
+    }
 }
 
 impl Desktop {
     fn next_serial(&mut self) -> u32 {
         self.serial = self.serial.wrapping_add(1);
         self.serial
+    }
+
+    pub fn update_window(&mut self, width: i32, height: i32, active: bool) {
+        self.viewport = Some((width.clamp(320, 2048), height.clamp(180, 1536)));
+        if self.inactive == active {
+            self.inactive = !active;
+            let serial = self.next_serial();
+            if let Some((surface, ..)) = &self.focus {
+                if surface.is_alive() {
+                    for k in self
+                        .keyboards
+                        .iter()
+                        .filter(|k| k.is_alive() && k.id().same_client_as(&surface.id()))
+                    {
+                        if active {
+                            k.enter(serial, surface, vec![]);
+                        } else {
+                            k.leave(serial, surface);
+                        }
+                    }
+                    if !active && self.entered {
+                        for p in self
+                            .pointers
+                            .iter()
+                            .filter(|p| p.is_alive() && p.id().same_client_as(&surface.id()))
+                        {
+                            p.leave(serial, surface);
+                            if p.version() >= 5 {
+                                p.frame();
+                            }
+                        }
+                        self.entered = false;
+                    }
+                }
+            }
+        }
+    }
+
+    // Only one outstanding configure per role. Collapse drag events until the client acks.
+    pub fn configure_windows(&mut self) {
+        let size = self.viewport.unwrap_or((1024, 576));
+        let target = (size.0, size.1, !self.inactive);
+        for role in self.roles.values_mut() {
+            if !role.configured
+                || role.pending_serial.is_some()
+                || role.sent == Some(target)
+                || !role.shell.is_alive()
+            {
+                continue;
+            }
+            if let Some(window) = role.toplevel.as_ref().filter(|w| w.is_alive()) {
+                self.serial = self.serial.wrapping_add(1);
+                role.configure(window.clone(), self.serial, target);
+            }
+        }
     }
 
     pub fn commit(&mut self, surface: &wl_surface::WlSurface, has_buffer: bool) -> bool {
@@ -53,9 +132,8 @@ impl Desktop {
                 "Acknowledge configure before drawing",
             );
         } else if role.pending_serial.is_none() {
-            window.configure(1024, 576, [1u32.to_ne_bytes(), 4u32.to_ne_bytes()].concat());
-            role.shell.configure(serial);
-            role.pending_serial = Some(serial);
+            let (w, h) = self.viewport.unwrap_or((1024, 576));
+            role.configure(window.clone(), serial, (w, h, !self.inactive));
         }
         false
     }
@@ -84,7 +162,7 @@ impl Desktop {
             let serial = self.next_serial();
             self.keyboards.retain(Resource::is_alive);
             for k in &self.keyboards {
-                if k.id().same_client_as(&surface.id()) {
+                if !self.inactive && k.id().same_client_as(&surface.id()) {
                     k.enter(serial, surface, vec![]);
                 }
             }
@@ -94,6 +172,9 @@ impl Desktop {
 
     pub fn input(&mut self, kind: i32, x: f32, y: f32, time: u32) {
         let serial = self.next_serial();
+        if self.inactive {
+            return;
+        }
         let press = self.next_serial();
         let release = self.next_serial();
         let Some((surface, w, h)) = &self.focus else {
@@ -217,6 +298,7 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Compositor {
                         toplevel: None,
                         pending_serial: None,
                         configured: false,
+                        sent: None,
                     },
                 );
             }
@@ -337,7 +419,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for Compositor {
                 }
                 let serial = state.desktop.next_serial();
                 if let Some((surface, ..)) = &state.desktop.focus {
-                    if k.id().same_client_as(&surface.id()) {
+                    if !state.desktop.inactive && k.id().same_client_as(&surface.id()) {
                         k.enter(serial, surface, vec![]);
                     }
                 }

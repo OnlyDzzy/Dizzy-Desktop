@@ -34,6 +34,7 @@ internal object WaylandPreview {
         cacheDir: File,
         manager: DebianRuntimeManager,
         inputs: Channel<BrowserInput>,
+        viewport: java.util.concurrent.atomic.AtomicReference<BrowserInput>,
         onPresented: suspend () -> Unit,
     ) =
         withContext(Dispatchers.IO) {
@@ -46,7 +47,17 @@ internal object WaylandPreview {
                 try {
                     val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs) else if (firefox) manager.launchFirefox(directory) else manager.launchWaylandClient(directory)
                     client = running
+                    var sent: BrowserInput? = null
+                    fun syncWindow() {
+                        val target = viewport.get() ?: return
+                        if (target != sent) {
+                            dispatch(handle, target.kind, target.x, target.y)
+                            sent = target
+                        }
+                    }
+                    syncWindow()
                     fun checkClient() {
+                        syncWindow()
                         check(running.isAlive) {
                             val log = File(directory, "client.log").inputStream().use {
                                 val bytes = ByteArray(4096)

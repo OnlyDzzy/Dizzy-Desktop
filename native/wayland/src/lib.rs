@@ -30,7 +30,7 @@ struct Session {
 }
 
 struct Compositor {
-    window: Window,
+    window: Option<Window>,
     base: Option<Frame>,
     presented: bool,
     started: std::time::Instant,
@@ -395,7 +395,7 @@ impl Window {
     }
 }
 
-fn new_session(window: Window, path: &Path) -> Result<Session, Box<dyn std::error::Error>> {
+fn new_session(path: &Path) -> Result<Session, Box<dyn std::error::Error>> {
     let display = Display::<Compositor>::new()?;
     display
         .handle()
@@ -409,7 +409,7 @@ fn new_session(window: Window, path: &Path) -> Result<Session, Box<dyn std::erro
         display,
         socket,
         compositor: Compositor {
-            window,
+            window: None,
             base: None,
             presented: false,
             started: std::time::Instant::now(),
@@ -424,24 +424,38 @@ fn new_session(window: Window, path: &Path) -> Result<Session, Box<dyn std::erro
 pub extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPreview_open(
     mut env: JNIEnv,
     _: JClass,
-    surface: JObject,
     path: JString,
 ) -> jlong {
     let Ok(path) = env.get_string(&path) else {
         return 0;
     };
     let path: String = path.into();
-    let window = unsafe { ANativeWindow_fromSurface(env.get_raw(), surface.as_raw()) };
-    if window.is_null() {
-        return 0;
-    }
-    match new_session(Window(window), Path::new(&path)) {
+    match new_session(Path::new(&path)) {
         Ok(session) => Box::into_raw(Box::new(session)) as jlong,
         Err(error) => {
             let _ = env.throw_new("java/io/IOException", error.to_string());
             0
         }
     }
+}
+
+// Called only by the dispatch thread. Android may replace the output while
+// Wayland clients, the socket and the last committed frame stay alive.
+#[no_mangle]
+pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPreview_output(
+    env: JNIEnv,
+    _: JClass,
+    handle: jlong,
+    surface: JObject,
+) {
+    let c = &mut unsafe { &mut *(handle as *mut Session) }.compositor;
+    c.window = if surface.is_null() {
+        None
+    } else {
+        let ptr = unsafe { ANativeWindow_fromSurface(env.get_raw(), surface.as_raw()) };
+        (!ptr.is_null()).then(|| Window(ptr))
+    };
+    c.desktop.repaint = true;
 }
 
 #[no_mangle]
@@ -510,10 +524,14 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
         let c = &mut session.compositor;
         if std::mem::take(&mut c.desktop.repaint) {
             if let Some(base) = &c.base {
-                let mixed = c.desktop.composite(base);
-                c.window
-                    .present(base, mixed.as_deref().unwrap_or(&base.pixels))?;
                 c.presented = true;
+                if let Some(window) = &c.window {
+                    let mixed = c.desktop.composite(base);
+                    // A disappearing Android surface is not a Wayland disconnect.
+                    if window.present(base, mixed.as_deref().unwrap_or(&base.pixels)).is_err() {
+                        c.desktop.repaint = true;
+                    }
+                }
             }
         }
         session.display.flush_clients()?;

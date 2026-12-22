@@ -3,6 +3,7 @@ package dev.onlydzzy.dizzydesktop.ui
 import androidx.compose.runtime.*
 
 internal class DesktopTask(val name: String, val args: List<String>?, val slot: Int) {
+    val session by lazy { LinuxSession() }
     var clientChrome by mutableStateOf(name == "Firefox ESR")
     var bounds by mutableStateOf<WindowBounds?>(null)
     var maximized by mutableStateOf(false)
@@ -46,5 +47,15 @@ internal class WindowStack {
     fun close(task: DesktopTask) {
         order.remove(task)
         tasks.remove(task)
+        task.session.close()
+    }
+}
+
+internal class DesktopState : androidx.lifecycle.ViewModel() {
+    val local = WindowStack()
+    val remote = WindowStack()
+
+    override fun onCleared() {
+        (local.tasks + remote.tasks).forEach { it.session.close() }
     }
 }

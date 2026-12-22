@@ -27,7 +27,7 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
     private val displays by lazy { getSystemService(DisplayManager::class.java) }
     private var monitor by mutableStateOf<MonitorDesktop?>(null)
     private var localSwitch: ((Boolean) -> Unit)? = null
-    private val remoteWindows = WindowStack()
+    private val desktops by lazy { androidx.lifecycle.ViewModelProvider(this)[DesktopState::class.java] }
     private var disabled by mutableStateOf(false)
     private var phone by mutableStateOf(PhoneMode.PAD)
     private var mouseRemote by mutableStateOf(true)
@@ -43,11 +43,12 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
         if (!listening) return
         val display = displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
             .firstOrNull { it.isValid && it.displayId != Display.DEFAULT_DISPLAY && it.state != Display.STATE_OFF }
+        if (display == null && monitor?.display?.isValid == true && monitor?.display?.state == Display.STATE_OFF) return
         if (display == null) disabled = false
         if (disabled || monitor?.display?.displayId == display?.displayId) return
         disconnect()
         if (display == null) return
-        val session = MonitorDesktop(this, display, remoteWindows)
+        val session = MonitorDesktop(this, display, desktops.remote)
         session.setOnDismissListener { if (monitor === session) monitor = null }
         try {
             session.show()
@@ -111,7 +112,7 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
                             }
                         }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            DizzyWorkspace { localSwitch = it }
+                            DizzyWorkspace(desktops.local) { localSwitch = it }
                             if (session != null) key(session) {
                                 when (phone) {
                                     PhoneMode.PAD -> ExternalInputPanel(session) { phone = PhoneMode.DESKTOP }
@@ -167,15 +168,17 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
 
     override fun onStart() {
         super.onStart()
-        listening = true
-        displays.registerDisplayListener(this, null)
+        if (!listening) {
+            listening = true
+            displays.registerDisplayListener(this, null)
+        }
         updateDisplay()
     }
 
-    override fun onStop() {
+    override fun onDestroy() {
         listening = false
         displays.unregisterDisplayListener(this)
         disconnect()
-        super.onStop()
+        super.onDestroy()
     }
 }

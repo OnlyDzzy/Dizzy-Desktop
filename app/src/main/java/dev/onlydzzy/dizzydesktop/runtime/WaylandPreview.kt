@@ -1,6 +1,7 @@
 package dev.onlydzzy.dizzydesktop.runtime
 
 import android.view.Surface
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -30,7 +31,7 @@ internal object WaylandPreview {
     }
 
     suspend fun show(
-        surface: Surface, firefox: Boolean, desktopArgs: List<String>?,
+        target: AtomicReference<Surface?>, firefox: Boolean, desktopArgs: List<String>?,
         cacheDir: File,
         manager: DebianRuntimeManager,
         inputs: Channel<BrowserInput>,
@@ -44,14 +45,22 @@ internal object WaylandPreview {
             nativeLibrary.value
             val directory = sessionDirectory(cacheDir)
             try {
-                val handle = open(surface, File(directory, "wayland-0").absolutePath)
-                check(handle != 0L) { "Android Surface unavailable" }
+                val handle = open(File(directory, "wayland-0").absolutePath)
+                check(handle != 0L) { "Wayland unavailable" }
                 var client: Process? = null
                 try {
                     val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs) else if (firefox) manager.launchFirefox(directory) else manager.launchWaylandClient(directory)
                     client = running
+                    var attached: Surface? = null
                     var sent: BrowserInput? = null
                     suspend fun pump(kind: Int, x: Float, y: Float): Boolean {
+                        synchronized(target) {
+                            val current = target.get()
+                            if (attached !== current) {
+                                output(handle, current)
+                                attached = current
+                            }
+                        }
                         val result = dispatch(handle, kind, x, y)
                         val event = result and 255
                         if (event <= 1) popupVisible.set(result and 256 != 0)
@@ -110,7 +119,8 @@ internal object WaylandPreview {
 
     @JvmStatic private external fun offerText(handle: Long, text: String): Boolean
     @JvmStatic private external fun takeText(handle: Long): String?
-    @JvmStatic private external fun open(surface: Surface, path: String): Long
+    @JvmStatic private external fun open(path: String): Long
+    @JvmStatic private external fun output(handle: Long, surface: Surface?)
     @JvmStatic private external fun dispatch(handle: Long, kind: Int, tapX: Float, tapY: Float): Int
     @JvmStatic private external fun close(handle: Long)
 }

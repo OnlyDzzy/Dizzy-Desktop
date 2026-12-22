@@ -81,7 +81,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
                     val defaultError = stringResource(R.string.wayland_failed)
                     WaylandPreviewView(
-                        Modifier.fillMaxSize(), active = active,
+                        Modifier.fillMaxSize(), session = task.session, active = active,
                         firefox = firefox, russian = russian, desktopArgs = desktopArgs,
                         onWindowAction = { event ->
                             when (event) {

@@ -15,27 +15,18 @@ import dev.onlydzzy.dizzydesktop.runtime.BrowserInput
 import android.view.TextureView
 import android.view.Surface
 import android.graphics.SurfaceTexture
-import java.util.concurrent.atomic.AtomicReference
 import android.view.MotionEvent
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
-import dev.onlydzzy.dizzydesktop.runtime.WaylandPreview
 import dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeManager
 import dev.onlydzzy.dizzydesktop.R
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.channels.Channel
 
 @Composable
 internal fun WaylandPreviewView(
-    modifier: Modifier, desktopArgs: List<String>? = null, firefox: Boolean, russian: Boolean,
+    modifier: Modifier, session: LinuxSession, desktopArgs: List<String>? = null, firefox: Boolean, russian: Boolean,
     manager: DebianRuntimeManager, active: Boolean,
     onWindowAction: (Int) -> Unit,
     onReady: ((Boolean) -> Unit) -> Unit,
@@ -43,7 +34,7 @@ internal fun WaylandPreviewView(
     onFailure: (String?) -> Unit,
 ) {
     val focused by rememberUpdatedState(active)
-    val viewport = androidx.compose.runtime.remember { AtomicReference<BrowserInput>() }
+    val viewport = session.viewport
     fun updateViewport(view: TextureView) {
         if (view.width <= 0 || view.height <= 0) return
         val scale = (view.resources.displayMetrics.density / 1.65f).coerceAtLeast(1f)
@@ -51,12 +42,11 @@ internal fun WaylandPreviewView(
     }
     val action by rememberUpdatedState(onWindowAction)
     val ru by rememberUpdatedState(russian)
-    val scope = rememberCoroutineScope()
     val reportPresented by rememberUpdatedState(onPresented)
     val reportFailure by rememberUpdatedState(onFailure)
     AndroidView(modifier = modifier, factory = { context ->
-        val popupVisible = java.util.concurrent.atomic.AtomicBoolean()
-        val inputs = Channel<BrowserInput>(256)
+        val popupVisible = session.popupVisible
+        val inputs = session.inputs
         fun key(code: Int) = focused && inputs.trySend(BrowserInput(2 + code)).isSuccess
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         fun message(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
@@ -242,32 +232,18 @@ internal fun WaylandPreviewView(
                 context.getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
             }
             view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                private var session: Job? = null
+                private var output: Surface? = null
 
                 override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
                     val surface = Surface(texture)
-                    session = scope.launch {
-                        try {
-                            WaylandPreview.show(surface, firefox, desktopArgs, context.cacheDir, manager, inputs, viewport, popupVisible, { text ->
-                                withContext(Dispatchers.Main) {
-                                    if (focused && view.isAttachedToWindow) {
-                                        if (text.isEmpty()) message("Нет выделенного текста или буфер недоступен")
-                                        else clipboard.setPrimaryClip(ClipData.newPlainText("Dizzy", text))
-                                    }
-                                }
-                            }, { event ->
-                                withContext(Dispatchers.Main) { action(event) }
-                            }) {
-                                withContext(Dispatchers.Main) { reportPresented() }
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            reportFailure(error.message)
-                        } catch (error: UnsatisfiedLinkError) {
-                            reportFailure(error.message)
+                    output = surface
+                    session.attach(surface, LinuxSession.Observer({ text ->
+                        if (focused && view.isAttachedToWindow) {
+                            if (text.isEmpty()) message("Нет выделенного текста или буфер недоступен")
+                            else clipboard.setPrimaryClip(ClipData.newPlainText("Dizzy", text))
                         }
-                    }.also { job -> job.invokeOnCompletion { surface.release() } }
+                    }, { action(it) }, { reportPresented() }, { reportFailure(it) }),
+                        context.applicationContext, manager, firefox, desktopArgs)
                 }
 
                 override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
@@ -275,7 +251,8 @@ internal fun WaylandPreviewView(
                 override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
                     view.removeCallbacks(showMenu)
                     popup?.dismiss()
-                    session?.cancel()
+                    output?.let(session::detach)
+                    output = null
                     return true
                 }
             }

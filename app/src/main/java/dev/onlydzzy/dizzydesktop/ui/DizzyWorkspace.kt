@@ -30,7 +30,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun DizzyWorkspace(stack: WindowStack = remember { WindowStack() }, remote: Boolean = false, register: (((Boolean) -> Unit)?) -> Unit) {
-    var menu by rememberSaveable { mutableStateOf(true) }
+    var menu by rememberSaveable { mutableStateOf(stack.tasks.isEmpty()) }
     var search by rememberSaveable { mutableStateOf("") }
     var welcome by rememberSaveable { mutableStateOf(false) }
 

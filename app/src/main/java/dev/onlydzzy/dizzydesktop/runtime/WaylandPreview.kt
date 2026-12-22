@@ -30,7 +30,7 @@ internal object WaylandPreview {
     }
 
     suspend fun show(
-        surface: Surface, firefox: Boolean,
+        surface: Surface, firefox: Boolean, desktopArgs: List<String>?,
         cacheDir: File,
         manager: DebianRuntimeManager,
         inputs: Channel<BrowserInput>,
@@ -44,7 +44,7 @@ internal object WaylandPreview {
                 check(handle != 0L) { "Android Surface unavailable" }
                 var client: Process? = null
                 try {
-                    val running = if (firefox) manager.launchFirefox(directory) else manager.launchWaylandClient(directory)
+                    val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs) else if (firefox) manager.launchFirefox(directory) else manager.launchWaylandClient(directory)
                     client = running
                     fun checkClient() {
                         check(running.isAlive) {

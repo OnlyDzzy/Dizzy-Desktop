@@ -1,6 +1,14 @@
 package dev.onlydzzy.dizzydesktop.ui
 
 import android.util.Log
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -36,12 +44,28 @@ import kotlin.math.roundToInt
 
 private val windowBoundsSaver = listSaver<WindowBounds?, Float>(
     save = { bounds -> bounds?.let { listOf(it.x, it.y, it.width, it.height) }.orEmpty() },
-    restore = { WindowBounds(it[0], it[1], it[2], it[3]) },
+    restore = { if (it.size == 4) WindowBounds(it[0], it[1], it[2], it[3]) else null },
 )
 
 @Composable
 fun DizzyWorkspace() {
-    var windowOpen by rememberSaveable { mutableStateOf(true) }
+    var windowOpen by rememberSaveable { mutableStateOf(false) }
+    var menu by rememberSaveable { mutableStateOf(false) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable { mutableStateOf("Debian") }
+    val context = LocalContext.current
+    val manager = remember { DebianRuntimeManager(context.applicationContext) }
+    var apps by remember { mutableStateOf(emptyMap<String,List<String>>()) }
+    var russian by rememberSaveable { mutableStateOf(false) }
+    var clock by remember { mutableStateOf("") }
+    val panel = Color(0xF222253E)
+    LaunchedEffect(menu, selected) { apps = withContext(Dispatchers.IO) { manager.desktopApps() } }
+    LaunchedEffect(Unit) {
+        while (true) {
+            clock = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date())
+            kotlinx.coroutines.delay(1000L * 60 - System.currentTimeMillis() % 60000)
+        }
+    }
     var runtimeWindow by rememberSaveable { mutableStateOf(true) }
     var expanded by remember { mutableStateOf(false) }
     var windowBounds by rememberSaveable(stateSaver = windowBoundsSaver) {
@@ -50,20 +74,11 @@ fun DizzyWorkspace() {
     BackHandler(enabled = windowOpen) {
         windowOpen = false
     }
+    BackHandler(enabled = menu) { menu = false }
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Box {
-            Canvas(Modifier.matchParentSize()) {
-                val spacing = 32.dp.toPx()
-                for (column in 0..(size.width / spacing).toInt()) {
-                    val x = column * spacing
-                    drawLine(colors.primary.copy(alpha = 0.1f), Offset(x, 0f), Offset(x, size.height))
-                }
-                for (row in 0..(size.height / spacing).toInt()) {
-                    val y = row * spacing
-                    drawLine(colors.primary.copy(alpha = 0.1f), Offset(0f, y), Offset(size.width, y))
-                }
-            }
+            Image(painterResource(R.drawable.railway), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             run {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
@@ -76,13 +91,15 @@ fun DizzyWorkspace() {
                                 (windowBounds ?: initial).fit(workspaceWidth, workspaceHeight)
                             val bounds = currentBounds()
                             if (runtimeWindow) {
-                                RuntimeWindow(
+                                key(selected) { RuntimeWindow(initial = selected, desktopArgs = apps[selected], russian = russian,
+                                    toggleLayout = { russian = !russian },
                                     onExpand = { expanded = it },
                                     modifier = if (expanded) Modifier.fillMaxSize() else Modifier.offset {
                                         IntOffset((bounds.x * density).roundToInt(), (bounds.y * density).roundToInt())
                                     }.size(bounds.width.dp, bounds.height.dp),
                                     onClose = { windowOpen = false; runtimeWindow = false },
                                 )
+                                }
                             } else DeviceWindow(
                                 modifier = Modifier.offset {
                                     IntOffset(
@@ -106,38 +123,43 @@ fun DizzyWorkspace() {
                                 onClose = { windowOpen = false },
                             )
                         }
+                        if (menu) {
+                            Surface(Modifier.align(Alignment.BottomStart).widthIn(max = 360.dp).fillMaxHeight(),
+                                shape = RoundedCornerShape(18.dp), color = panel, contentColor = Color.White) {
+                                Column(Modifier.padding(14.dp)) {
+                                    OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
+                                        label = { Text("Поиск приложений") })
+                                    val names = (listOf("Firefox ESR","Links","Debian","Устройство") + apps.keys.sorted()).distinct()
+                                    val matches = names.filter { it.contains(search.trim(), ignoreCase = true) }
+                                    LazyColumn(Modifier.weight(1f)) {
+                                        items(matches) { name ->
+                                            TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                                                selected = name
+                                                runtimeWindow = name != "Устройство"
+                                                windowOpen = true
+                                                menu = false
+                                                search = ""
+                                            }) { Text(name, Modifier.fillMaxWidth(), color = Color.White) }
+                                        }
+                                        if (matches.isEmpty()) item { Text("Приложения не найдены", Modifier.padding(12.dp)) }
+                                    }
+                                    UpdateButton()
+                                }
+                            }
+                        }
                     }
                     if (!expanded && WindowInsets.ime.getBottom(LocalDensity.current) == 0) Surface(
                         modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                        color = colors.surface,
-                        border = BorderStroke(1.dp, colors.outline),
+                        shape = RoundedCornerShape(16.dp),
+                        color = panel, contentColor = Color.White,
                     ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                OutlinedButton(
-                                    onClick = { runtimeWindow = false; windowOpen = true },
-                                    shape = CutCornerShape(topEnd = 8.dp),
-                                ) { Text(stringResource(R.string.device)) }
-                                OutlinedButton(
-                                    onClick = { runtimeWindow = true; windowOpen = true },
-                                    shape = CutCornerShape(topEnd = 8.dp),
-                                ) { Text(stringResource(R.string.linux_runtime)) }
-                                UpdateButton()
-                            }
-                            Text(
-                                text = stringResource(R.string.app_version, BuildConfig.VERSION_NAME),
-                                color = colors.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1,
-                            )
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { menu = !menu; search = "" }) { Text("✦  Приложения") }
+                            VerticalDivider(Modifier.height(20.dp))
+                            TextButton(onClick = { selected = "Firefox ESR"; menu = false; runtimeWindow = true; windowOpen = true }) { Text("Firefox") }
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { russian = !russian }) { Text(if (russian) "RU" else "EN") }
+                            Text(clock, style = MaterialTheme.typography.titleSmall)
                         }
                     }
                 }

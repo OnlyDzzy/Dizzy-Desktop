@@ -25,7 +25,7 @@ import kotlinx.coroutines.channels.Channel
 
 @Composable
 internal fun WaylandPreviewView(
-    modifier: Modifier, firefox: Boolean, russian: Boolean,
+    modifier: Modifier, desktopArgs: List<String>? = null, firefox: Boolean, russian: Boolean,
     manager: DebianRuntimeManager,
     onReady: ((Boolean) -> Unit) -> Unit,
     onPresented: () -> Unit,
@@ -132,7 +132,7 @@ internal fun WaylandPreviewView(
                 override fun surfaceCreated(holder: SurfaceHolder) {
                     session = scope.launch {
                         try {
-                            WaylandPreview.show(holder.surface, firefox, context.cacheDir, manager, inputs) {
+                            WaylandPreview.show(holder.surface, firefox, desktopArgs, context.cacheDir, manager, inputs) {
                                 withContext(Dispatchers.Main) { reportPresented() }
                             }
                         } catch (cancelled: CancellationException) {

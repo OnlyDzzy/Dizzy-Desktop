@@ -17,7 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun RuntimeWindow(modifier: Modifier, onExpand: (Boolean) -> Unit, onClose: () -> Unit) {
+internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: List<String>?, russian: Boolean, toggleLayout: () -> Unit, onExpand: (Boolean) -> Unit, onClose: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val manager = remember { DebianRuntimeManager(context) }
     val scope = rememberCoroutineScope()
@@ -26,13 +26,13 @@ internal fun RuntimeWindow(modifier: Modifier, onExpand: (Boolean) -> Unit, onCl
     var progress by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var commandOutput by remember { mutableStateOf<String?>(null) }
-    var waylandOpen by remember { mutableStateOf(false) }
-    var firefox by remember { mutableStateOf(false) }
+    var waylandOpen by remember { mutableStateOf(manager.installed() && initial != "Debian") }
+    var firefox by remember { mutableStateOf(initial != "Links") }
     DisposableEffect(waylandOpen, firefox) {
         onExpand(waylandOpen && firefox)
         onDispose { onExpand(false) }
     }
-    var russian by remember { mutableStateOf(false) }
+    var packageName by remember { mutableStateOf("") }
     var framePresented by remember { mutableStateOf(false) }
     var keyboard by remember { mutableStateOf<(Boolean) -> Unit>({}) }
     Surface(modifier, shape = CutCornerShape(topEnd = 16.dp, bottomStart = 16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)) {
@@ -40,9 +40,9 @@ internal fun RuntimeWindow(modifier: Modifier, onExpand: (Boolean) -> Unit, onCl
             Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     if (waylandOpen) {
-                        TextButton(onClick = { waylandOpen = false }) { Text(stringResource(R.string.wayland_stop)) }
+                        TextButton(onClick = { if (initial == "Debian") waylandOpen = false else onClose() }) { Text(stringResource(R.string.wayland_stop)) }
                         TextButton(enabled = framePresented, onClick = { keyboard(true) }) { Text("URL") }
-                        if (firefox) TextButton(onClick = { russian = !russian }) { Text(if (russian) "RU" else "EN") }
+                        if (firefox) TextButton(onClick = toggleLayout) { Text(if (russian) "RU" else "EN") }
                         TextButton(enabled = framePresented, onClick = { keyboard(false) }) { Text("Клавиши") }
                     } else Text(stringResource(R.string.linux_runtime), color = MaterialTheme.colorScheme.secondary)
                     TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
@@ -53,7 +53,7 @@ internal fun RuntimeWindow(modifier: Modifier, onExpand: (Boolean) -> Unit, onCl
                     val defaultError = stringResource(R.string.wayland_failed)
                     WaylandPreviewView(
                         if (firefox) Modifier.aspectRatio(16f / 9f) else Modifier.fillMaxSize(),
-                        firefox = firefox, russian = russian,
+                        firefox = firefox, russian = russian, desktopArgs = desktopArgs,
                         onReady = { keyboard = it },
                         manager = manager,
                         onPresented = { framePresented = true },
@@ -66,7 +66,7 @@ internal fun RuntimeWindow(modifier: Modifier, onExpand: (Boolean) -> Unit, onCl
                         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
                             Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 CircularProgressIndicator()
-                                Text(if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
+                                Text(if (desktopArgs != null) "Запуск $initial…" else if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
                             }
                         }
                     }
@@ -75,6 +75,24 @@ internal fun RuntimeWindow(modifier: Modifier, onExpand: (Boolean) -> Unit, onCl
                 Text(stringResource(R.string.debian_runtime_title), style = MaterialTheme.typography.titleLarge)
                 if (!status.installed) Text(stringResource(R.string.debian_runtime_description))
                 Text(if (status.installed) stringResource(R.string.debian_installed, status.sizeBytes / 1_048_576) else stringResource(R.string.debian_not_installed))
+                if (status.installed) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        OutlinedTextField(packageName, { packageName = it }, Modifier.weight(1f), singleLine = true,
+                            label = { Text("Пакет Debian") }, placeholder = { Text("Например, galculator") })
+                        TextButton(enabled = !busy && packageName.isNotBlank(), onClick = {
+                            busy = true
+                            error = null
+                            scope.launch {
+                                try {
+                                    manager.installPackage(packageName.trim())
+                                    commandOutput = "Пакет установлен"
+                                    packageName = ""
+                                } catch (e: Exception) { error = e.message }
+                                finally { busy = false }
+                            }
+                        }) { Text("Установить") }
+                    }
+                }
                 if (busy) LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

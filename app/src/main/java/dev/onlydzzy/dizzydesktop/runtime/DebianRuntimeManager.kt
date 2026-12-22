@@ -94,6 +94,48 @@ class DebianRuntimeManager(private val context: Context) {
         }.redirectErrorStream(true)
     }
 
+    fun installed() = File(rootfs, ".dizzy-debian-installed").isFile
+
+    fun desktopApps(): Map<String, List<String>> {
+        val entries = File(rootfs, "usr/share/applications").listFiles().orEmpty()
+        return entries.filter { it.extension == "desktop" && it.length() < 131072 }.mapNotNull { file ->
+            val fields = file.readLines().dropWhile { it.trim() != "[Desktop Entry]" }.drop(1)
+                .takeWhile { !it.startsWith("[") }.filter { '=' in it }
+                .associate { it.substringBefore('=') to it.substringAfter('=') }
+            if (fields["Type"] != "Application" || listOf("Hidden","NoDisplay","Terminal").any { fields[it] == "true" }) return@mapNotNull null
+            val name = fields["Name[ru]"] ?: fields["Name"] ?: return@mapNotNull null
+            val tokens = Regex("""(?:[^\s"]+|"[^"]*")+""").findAll(fields["Exec"].orEmpty())
+                .map { it.value.replace("\"", "") }.filterNot { it in listOf("%f","%F","%u","%U","%i") }
+                .map { it.replace("%c",name).replace("%%","%") }.toList()
+            if (tokens.isEmpty()) null else name to tokens
+        }.toMap()
+    }
+
+    fun launchDesktop(directory: File, args: List<String>): Process {
+        File(directory, "shm").mkdir()
+        return commandBuilder(listOf("/usr/bin/env", "GDK_BACKEND=wayland", "QT_QPA_PLATFORM=wayland",
+            "XDG_RUNTIME_DIR=/tmp/dizzy-runtime", "WAYLAND_DISPLAY=wayland-0") + args,
+            listOf("-b", "${directory.absolutePath}:/tmp/dizzy-runtime", "-b", "${directory.absolutePath}/shm:/dev/shm"),
+            "libfoxproot.so").redirectOutput(File(directory, "client.log")).start()
+    }
+
+    suspend fun installPackage(name: String) = withContext(Dispatchers.IO) {
+        require(name.matches(Regex("[a-z0-9][a-z0-9+.-]+"))) { "Проверьте имя пакета Debian" }
+        val log = File.createTempFile("apt-", ".log", context.cacheDir)
+        try {
+            for (args in listOf(listOf("update"), listOf("install","--no-install-recommends","-y",name))) {
+                val process = commandBuilder(listOf("/usr/bin/env","DEBIAN_FRONTEND=noninteractive",
+                    "/usr/bin/apt-get","-o","APT::Sandbox::User=root") + args)
+                    .redirectOutput(log).start()
+                if (!process.waitFor(10, TimeUnit.MINUTES)) {
+                    process.destroyForcibly()
+                    error("Истекло время установки")
+                }
+                check(process.exitValue() == 0) { log.readLines().takeLast(3).joinToString(" ") }
+            }
+        } finally { log.delete() }
+    }
+
     private val firefoxDir = File(context.filesDir, "linux/firefox")
     private fun firefoxCommand(directory: File, prefix: File, args: List<String>): ProcessBuilder {
         val session = "/tmp/dizzy-runtime"

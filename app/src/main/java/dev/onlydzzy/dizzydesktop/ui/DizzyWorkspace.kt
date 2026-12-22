@@ -52,6 +52,7 @@ fun DizzyWorkspace() {
     var windowOpen by rememberSaveable { mutableStateOf(false) }
     var menu by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
+    var welcome by rememberSaveable { mutableStateOf(true) }
     var selected by rememberSaveable { mutableStateOf("Debian") }
     val context = LocalContext.current
     val manager = remember { DebianRuntimeManager(context.applicationContext) }
@@ -79,7 +80,20 @@ fun DizzyWorkspace() {
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Box {
             Image(painterResource(R.drawable.railway), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            run {
+            if (welcome) {
+                Surface(Modifier.fillMaxSize(), color = Color(0xB80B1020)) {
+                    Row(Modifier.fillMaxSize().padding(horizontal = 46.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Image(painterResource(R.drawable.dizzy_welcome), "Dizzy", Modifier.fillMaxHeight().weight(0.9f), contentScale = ContentScale.Fit)
+                        Column(Modifier.weight(1f).padding(28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text("Добро пожаловать в Dizzy", style = MaterialTheme.typography.headlineLarge, color = Color.White)
+                            Text("Аниме Linux для телефона", style = MaterialTheme.typography.titleLarge, color = Color(0xFFFFA3D5))
+                            Text("Dizzy запускает настоящие приложения Debian ARM64 внутри одного APK.", color = Color.White)
+                            Button(onClick = { welcome = false }) { Text("Открыть рабочий стол") }
+                        }
+                    }
+                }
+            }
+            if (!welcome) run {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
                         if (windowOpen && maxWidth > 0.dp && maxHeight > 0.dp) {
@@ -127,6 +141,13 @@ fun DizzyWorkspace() {
                             Surface(Modifier.align(Alignment.BottomStart).widthIn(max = 360.dp).fillMaxHeight(),
                                 shape = RoundedCornerShape(18.dp), color = panel, contentColor = Color.White) {
                                 Column(Modifier.padding(14.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Image(painterResource(R.drawable.dizzy_mascot), "Dizzy", Modifier.size(72.dp), contentScale = ContentScale.Fit)
+                                        Column(Modifier.padding(start = 10.dp)) {
+                                            Text("Dizzy", style = MaterialTheme.typography.titleLarge, color = Color(0xFFFFA3D5))
+                                            Text("Linux для телефона", color = Color.White)
+                                        }
+                                    }
                                     OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
                                         label = { Text("Поиск приложений") })
                                     val names = (listOf("Firefox ESR","Links","Debian","Устройство") + apps.keys.sorted()).distinct()

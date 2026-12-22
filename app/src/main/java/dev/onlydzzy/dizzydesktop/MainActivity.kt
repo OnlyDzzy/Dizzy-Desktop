@@ -8,17 +8,23 @@ import android.view.Gravity
 import android.widget.TextView
 import android.graphics.Color
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.lifecycleScope
 import dev.onlydzzy.dizzydesktop.ui.DizzyTheme
 import dev.onlydzzy.dizzydesktop.ui.DizzyWorkspace
+import dev.onlydzzy.dizzydesktop.ui.ExternalInputPanel
 import dev.onlydzzy.dizzydesktop.update.GitHubUpdates
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     internal var switchWindow: ((Boolean) -> Unit)? = null
+    internal var externalInput: ((String) -> Unit)? = null
+    internal var externalConnected by androidx.compose.runtime.mutableStateOf(false)
     private var externalPresentation: Presentation? = null
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = updateExternalDisplay()
@@ -30,6 +36,7 @@ class MainActivity : ComponentActivity() {
         val manager = getSystemService(DisplayManager::class.java)
         val display = manager.displays.firstOrNull { it.displayId != Display.DEFAULT_DISPLAY }
         externalPresentation?.dismiss()
+        externalConnected = display != null
         externalPresentation = display?.let { ExternalDesktopPresentation(this, it).also { presentation -> presentation.show() } }
     }
 
@@ -48,7 +55,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
-        setContent { DizzyTheme { DizzyWorkspace(this@MainActivity) } }
+        setContent { DizzyTheme { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { DizzyWorkspace(this@MainActivity); if (externalConnected) ExternalInputPanel() } } }
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, null)
         updateExternalDisplay()
         lifecycleScope.launch { GitHubUpdates.clearObsolete(applicationContext) }

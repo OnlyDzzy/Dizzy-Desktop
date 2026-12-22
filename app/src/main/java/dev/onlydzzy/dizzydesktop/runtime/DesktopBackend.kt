@@ -1,0 +1,11 @@
+package dev.onlydzzy.dizzydesktop.runtime
+
+internal object DesktopBackend {
+    val support = listOf("xwayland", "xauth", "x11-utils", "matchbox-window-manager", "fonts-dejavu-core")
+    fun needsX11(name: String): Boolean {
+        val binary = name.substringAfterLast('/')
+        return binary in setOf("gimp", "vlc", "libreoffice", "soffice", "lowriter", "localc",
+            "loimpress", "lobase", "lodraw", "lomath", "xwayland") ||
+            binary.startsWith("gimp-") || binary.startsWith("libreoffice-")
+    }
+}

@@ -86,7 +86,7 @@ class DebianRuntimeManager(private val context: Context) {
     suspend fun remove() = withContext(Dispatchers.IO) { if (rootfs.exists()) rootfs.deleteRecursively(); firefoxDir.deleteRecursively() }
 
 
-    private fun commandBuilder(command: List<String>, bindings: List<String> = emptyList(), binary: String = "libdizzyproot.so"): ProcessBuilder {
+    private fun commandBuilder(command: List<String>, bindings: List<String> = emptyList(), binary: String = "libdizzyproot.so", user: Boolean = false): ProcessBuilder {
         check(File(rootfs, ".dizzy-debian-installed").isFile) { "Debian is not installed" }
         ensureProfile()
         val proot = File(context.applicationInfo.nativeLibraryDir, binary)
@@ -94,7 +94,7 @@ class DebianRuntimeManager(private val context: Context) {
         val temp = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
         return ProcessBuilder(
             proot.absolutePath,
-            "-0",
+            *(if (user) arrayOf("--link2symlink", "-i", "1000:1000") else arrayOf("-0")),
             "-R", rootfs.absolutePath,
             "-b", "${userHome.absolutePath}:/root",
             "-b", "${userHome.absolutePath}:/home/dizzy",
@@ -193,6 +193,7 @@ class DebianRuntimeManager(private val context: Context) {
         val dependencies = plan.lineSequence().filter { it.startsWith("Inst ") }.map { it.split(' ')[1] }.toSet()
         // GTK needs fonts and a D-Bus session provider. PRoot has no systemd login session.
         val extras = buildList {
+            if (DesktopBackend.needsX11(name)) addAll(DesktopBackend.support.filterNot { it == name })
             if ("dbus-user-session" in dependencies && "systemd-sysv" in dependencies && name != "dbus-user-session")
                 add("dbus-x11")
             if (dependencies.any { it.startsWith("libgtk-") }) add("fonts-dejavu-core")
@@ -240,11 +241,24 @@ class DebianRuntimeManager(private val context: Context) {
     internal val files = ProfileStorage(userHome)
 
     fun launchDesktop(directory: File, args: List<String>): Process {
-        File(directory, "shm").mkdir()
-        return commandBuilder(listOf("/usr/bin/env", "GDK_BACKEND=wayland", "QT_QPA_PLATFORM=wayland", "GSETTINGS_BACKEND=memory", "NO_AT_BRIDGE=1",
-            "XDG_RUNTIME_DIR=/tmp/dizzy-runtime", "WAYLAND_DISPLAY=wayland-0") + args,
-            listOf("-b", "${directory.absolutePath}:/tmp/dizzy-runtime", "-b", "${directory.absolutePath}/shm:/dev/shm"),
-            "libfoxproot.so").redirectOutput(File(directory, "client.log")).start()
+        val x11 = DesktopBackend.needsX11(args.first())
+        val env = mutableListOf("/usr/bin/env", "GSETTINGS_BACKEND=memory", "NO_AT_BRIDGE=1",
+            "XDG_RUNTIME_DIR=/tmp", "TMPDIR=/tmp", "WAYLAND_DISPLAY=wayland-0", "LANG=C.UTF-8")
+        val shm = File(directory, "shm").apply { mkdir() }
+        if (x11) {
+            check(DesktopBackend.support.take(4).all { it in DebianIndex.installed(rootfs) }) {
+                "Откройте каталог Debian и установите xwayland с компонентами запуска"
+            }
+            val script = File(directory, "xsession.sh")
+            context.assets.open("xsession.sh").use { input -> script.outputStream().use { input.copyTo(it) } }
+            env += "DISPLAY=:" + java.security.SecureRandom().nextInt(50000).plus(1000)
+            env += listOf("/bin/sh", "/tmp/xsession.sh")
+        } else {
+            env += listOf("GDK_BACKEND=wayland", "QT_QPA_PLATFORM=wayland")
+        }
+        return commandBuilder(env + args,
+            listOf("-b", "${directory.absolutePath}:/tmp", "-b", "${shm.absolutePath}:/dev/shm"),
+            "libfoxproot.so", user = x11).redirectOutput(File(directory, "client.log")).start()
     }
 
     private val firefoxDir = File(context.filesDir, "linux/firefox")

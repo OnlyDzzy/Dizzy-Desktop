@@ -52,6 +52,14 @@ impl Role {
 }
 
 impl Desktop {
+    pub fn owns_focus(&self, resource: &impl Resource) -> bool {
+        !self.inactive
+            && self
+                .focus
+                .as_ref()
+                .is_some_and(|(s, ..)| s.is_alive() && s.id().same_client_as(&resource.id()))
+    }
+
     fn next_serial(&mut self) -> u32 {
         self.serial = self.serial.wrapping_add(1);
         self.serial
@@ -457,8 +465,7 @@ wayland_server::delegate_dispatch!(Compositor: [xdg_popup::XdgPopup: ()] => crat
 wayland_server::delegate_dispatch!(Compositor: [wl_keyboard::WlKeyboard: ()] => crate::Ignore);
 
 use wayland_server::protocol::{
-    wl_data_device, wl_data_device_manager as manager, wl_data_source, wl_output, wl_subcompositor,
-    wl_subsurface,
+    wl_data_device_manager as manager, wl_output, wl_subcompositor, wl_subsurface,
 };
 impl GlobalDispatch<wl_output::WlOutput, ()> for Compositor {
     fn bind(
@@ -514,7 +521,7 @@ bind_simple!(manager::WlDataDeviceManager);
 bind_simple!(wl_subcompositor::WlSubcompositor);
 impl Dispatch<manager::WlDataDeviceManager, ()> for Compositor {
     fn request(
-        _: &mut Self,
+        state: &mut Self,
         _: &Client,
         _: &manager::WlDataDeviceManager,
         r: manager::Request,
@@ -524,10 +531,10 @@ impl Dispatch<manager::WlDataDeviceManager, ()> for Compositor {
     ) {
         match r {
             manager::Request::CreateDataSource { id } => {
-                i.init(id, ());
+                i.init(id, std::sync::Mutex::new(Vec::<String>::new()));
             }
             manager::Request::GetDataDevice { id, .. } => {
-                i.init(id, ());
+                state.clipboard.devices.push(i.init(id, ()));
             }
             _ => {}
         }
@@ -556,5 +563,3 @@ impl Dispatch<wl_subcompositor::WlSubcompositor, ()> for Compositor {
 }
 wayland_server::delegate_dispatch!(Compositor: [wl_subsurface::WlSubsurface: ()] => crate::Ignore);
 wayland_server::delegate_dispatch!(Compositor: [wl_output::WlOutput: ()] => crate::Ignore);
-wayland_server::delegate_dispatch!(Compositor: [wl_data_device::WlDataDevice: ()] => crate::Ignore);
-wayland_server::delegate_dispatch!(Compositor: [wl_data_source::WlDataSource: ()] => crate::Ignore);

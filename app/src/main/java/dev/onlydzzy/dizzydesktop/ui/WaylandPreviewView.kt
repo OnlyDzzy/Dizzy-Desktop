@@ -1,6 +1,14 @@
 package dev.onlydzzy.dizzydesktop.ui
 
 import android.view.KeyEvent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
+import android.widget.PopupWindow
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.view.Gravity
+import android.graphics.Color
 import android.view.inputmethod.*
 import android.text.InputType
 import dev.onlydzzy.dizzydesktop.runtime.BrowserInput
@@ -49,6 +57,22 @@ internal fun WaylandPreviewView(
     AndroidView(modifier = modifier, factory = { context ->
         val inputs = Channel<BrowserInput>(256)
         fun key(code: Int) = focused && inputs.trySend(BrowserInput(2 + code)).isSuccess
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        fun message(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        fun paste(): Boolean {
+            if (!focused) return false
+            val text = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+            if (text.isNullOrEmpty()) message("В буфере нет текста")
+            else if (text.length > 262144 || text.toByteArray().size > 262144) message("Текст больше 256 КиБ")
+            else return inputs.trySend(BrowserInput(2 + 1024 + 47, paste = text)).isSuccess
+            return true
+        }
+        fun shortcut(code: Int): Boolean = when (code) {
+            KeyEvent.KEYCODE_A -> key(1024 + 30)
+            KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_COPY -> key(1024 + 46)
+            KeyEvent.KEYCODE_V, KeyEvent.KEYCODE_PASTE -> paste()
+            else -> false
+        }
         fun type(text: CharSequence): Boolean {
             val plain = "1234567890-=  qwertyuiop[]  asdfghjkl;'` \\zxcvbnm,./"
             val shifted = "!@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:\"~ |ZXCVBNM<>?"
@@ -81,7 +105,9 @@ internal fun WaylandPreviewView(
                     override fun performEditorAction(actionCode: Int) = key(28)
                 }
             }
-            override fun onKeyDown(code: Int, event: KeyEvent): Boolean = when (code) {
+            override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+                if (firefox && (event.isCtrlPressed || code == KeyEvent.KEYCODE_COPY || code == KeyEvent.KEYCODE_PASTE) && shortcut(code)) return true
+                return when (code) {
                 KeyEvent.KEYCODE_ENTER -> key(28)
                 KeyEvent.KEYCODE_DEL -> key(14)
                 KeyEvent.KEYCODE_ESCAPE -> key(1)
@@ -91,6 +117,7 @@ internal fun WaylandPreviewView(
                 KeyEvent.KEYCODE_DPAD_LEFT -> key(105)
                 KeyEvent.KEYCODE_DPAD_RIGHT -> key(106)
                 else -> type(event.unicodeChar.toChar().toString()) || super.onKeyDown(code, event)
+            }
             }
         }.also { view ->
             view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateViewport(view) }
@@ -110,21 +137,75 @@ internal fun WaylandPreviewView(
                 } else false
             }
             view.setOnHoverListener { _, event -> pointer(event, false); true }
+            var menuOpen = false
             var moved = false
             var startX = 0f
             var startY = 0f
             var lastY = 0f
+            var popup: PopupWindow? = null
+            val showMenu = Runnable {
+                if (!focused || !view.hasWindowFocus()) return@Runnable
+                menuOpen = true
+                val density = context.resources.displayMetrics.density
+                val width = (248 * density).toInt()
+                val height = (88 * density).toInt()
+                val panel = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundColor(Color.rgb(38, 17, 56))
+                }
+                val window = PopupWindow(panel, width, height, false)
+                window.isOutsideTouchable = true
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+                window.elevation = 8 * density
+                fun row(first: Pair<String,Int>, second: Pair<String,Int>) {
+                    val buttons = LinearLayout(context)
+                    for ((label, code) in listOf(first, second)) {
+                        buttons.addView(TextView(context).apply {
+                            text = label
+                            gravity = Gravity.CENTER
+                            setTextColor(Color.rgb(95, 250, 227))
+                            textSize = 14f
+                            setOnClickListener {
+                                window.dismiss()
+                                if (code != 0) shortcut(code)
+                                else {
+                                    view.requestFocus()
+                                    context.getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
+                                }
+                            }
+                        }, width / 2, height / 2)
+                    }
+                    panel.addView(buttons)
+                }
+                row("Выделить всё" to KeyEvent.KEYCODE_A, "Копировать" to KeyEvent.KEYCODE_C)
+                row("Вставить" to KeyEvent.KEYCODE_V, "Клавиатура" to 0)
+                val origin = IntArray(2)
+                view.getLocationInWindow(origin)
+                val x = (startX.toInt() - width/2).coerceIn(0, (view.width-width).coerceAtLeast(0))
+                val y = (startY.toInt() - height).coerceIn(0, (view.height-height).coerceAtLeast(0))
+                popup?.dismiss()
+                popup = window
+                window.showAtLocation(view, Gravity.TOP or Gravity.LEFT, origin[0]+x, origin[1]+y)
+            }
             view.setOnTouchListener { target, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) menuOpen = false
+                if (menuOpen) return@setOnTouchListener true
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         target.requestFocus()
+                        if (firefox) target.postDelayed(showMenu, android.view.ViewConfiguration.getLongPressTimeout().toLong())
                         startX = event.x
                         startY = event.y
                         lastY = startY
                         moved = false
                     }
-                    MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(startX-event.x) + kotlin.math.abs(startY-event.y) > 12) moved = true
+                    MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(startX-event.x) + kotlin.math.abs(startY-event.y) > 12) {
+                        moved = true
+                        target.removeCallbacks(showMenu)
+                    }
+                    MotionEvent.ACTION_CANCEL -> { target.removeCallbacks(showMenu); return@setOnTouchListener true }
                     MotionEvent.ACTION_UP -> {
+                        target.removeCallbacks(showMenu)
                         target.performClick()
                         if (!moved && firefox && desktopArgs == null && event.y / context.resources.displayMetrics.density in 22f..54f &&
                             event.x in view.width * .19f..view.width * .83f) {
@@ -151,7 +232,14 @@ internal fun WaylandPreviewView(
                     val surface = Surface(texture)
                     session = scope.launch {
                         try {
-                            WaylandPreview.show(surface, firefox, desktopArgs, context.cacheDir, manager, inputs, viewport, { event ->
+                            WaylandPreview.show(surface, firefox, desktopArgs, context.cacheDir, manager, inputs, viewport, { text ->
+                                withContext(Dispatchers.Main) {
+                                    if (focused && view.isAttachedToWindow) {
+                                        if (text.isEmpty()) message("Нет выделенного текста или буфер недоступен")
+                                        else clipboard.setPrimaryClip(ClipData.newPlainText("Dizzy", text))
+                                    }
+                                }
+                            }, { event ->
                                 withContext(Dispatchers.Main) { action(event) }
                             }) {
                                 withContext(Dispatchers.Main) { reportPresented() }
@@ -169,6 +257,8 @@ internal fun WaylandPreviewView(
                 override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
                 override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
                 override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                    view.removeCallbacks(showMenu)
+                    popup?.dismiss()
                     session?.cancel()
                     return true
                 }

@@ -14,6 +14,7 @@ use wayland_server::{
     Client, DataInit, Dispatch, Display, DisplayHandle, ListeningSocket, Resource, WEnum,
 };
 
+mod clipboard;
 mod desktop;
 
 struct Connected;
@@ -33,6 +34,8 @@ struct Compositor {
     presented: bool,
     started: std::time::Instant,
     desktop: desktop::Desktop,
+    clipboard: clipboard::Clipboard,
+    active: bool,
 }
 
 struct Pool(std::fs::File);
@@ -380,6 +383,8 @@ fn new_session(window: Window, path: &Path) -> Result<Session, Box<dyn std::erro
             presented: false,
             started: std::time::Instant::now(),
             desktop: desktop::Desktop::default(),
+            clipboard: Default::default(),
+            active: true,
         },
     })
 }
@@ -451,6 +456,7 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
                 .insert_client(stream, Arc::new(Connected))?;
         }
         if kind == -2 || kind == -3 {
+            session.compositor.active = kind == -2;
             session
                 .compositor
                 .desktop
@@ -458,6 +464,10 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
         }
         session.display.dispatch_clients(&mut session.compositor)?;
         session.compositor.desktop.configure_windows();
+        if kind == 2 + 1024 + 46 && session.compositor.active {
+            session.compositor.clipboard.copy();
+        }
+        session.compositor.clipboard.tick(session.compositor.active);
         if kind >= 0 {
             session.compositor.desktop.input(
                 kind,
@@ -471,6 +481,9 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
     })();
     if let Err(error) = result {
         let _ = env.throw_new("java/io/IOException", error.to_string());
+    }
+    if session.compositor.clipboard.result.is_some() {
+        return 5;
     }
     let action = std::mem::take(&mut session.compositor.desktop.window_action);
     if action != 0 {

@@ -11,7 +11,7 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.Channel
 
-internal data class BrowserInput(val kind: Int, val x: Float = 0f, val y: Float = 0f)
+internal data class BrowserInput(val kind: Int, val x: Float = 0f, val y: Float = 0f, val paste: String? = null)
 
 internal object WaylandPreview {
     private val nativeLibrary = lazy { System.loadLibrary("dizzy_wayland") }
@@ -35,6 +35,7 @@ internal object WaylandPreview {
         manager: DebianRuntimeManager,
         inputs: Channel<BrowserInput>,
         viewport: java.util.concurrent.atomic.AtomicReference<BrowserInput>,
+        onCopy: suspend (String) -> Unit,
         onWindowAction: suspend (Int) -> Unit,
         onPresented: suspend () -> Unit,
     ) =
@@ -51,7 +52,7 @@ internal object WaylandPreview {
                     var sent: BrowserInput? = null
                     suspend fun pump(kind: Int, x: Float, y: Float): Boolean {
                         val event = dispatch(handle, kind, x, y)
-                        if (event > 1) onWindowAction(event)
+                        if (event == 5) onCopy(takeText(handle).orEmpty()) else if (event > 1) onWindowAction(event)
                         return event == 1
                     }
                     suspend fun syncWindow() {
@@ -84,6 +85,10 @@ internal object WaylandPreview {
                         currentCoroutineContext().ensureActive()
                         checkClient()
                         val input = inputs.tryReceive().getOrNull()
+                        if (input?.paste != null && !offerText(handle, input.paste)) {
+                            onCopy("")
+                            continue
+                        }
                         pump(input?.kind ?: -1, input?.x ?: 0f, input?.y ?: 0f)
                     }
                 } finally {
@@ -100,6 +105,8 @@ internal object WaylandPreview {
             }
         }
 
+    @JvmStatic private external fun offerText(handle: Long, text: String): Boolean
+    @JvmStatic private external fun takeText(handle: Long): String?
     @JvmStatic private external fun open(surface: Surface, path: String): Long
     @JvmStatic private external fun dispatch(handle: Long, kind: Int, tapX: Float, tapY: Float): Int
     @JvmStatic private external fun close(handle: Long)

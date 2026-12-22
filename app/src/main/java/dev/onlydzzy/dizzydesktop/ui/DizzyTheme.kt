@@ -11,16 +11,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 private val colors = darkColorScheme(
-    primary = Color(0xFF75F6E3),
+    primary = Color(0xFF45F4D6),
     onPrimary = Color(0xFF092C30),
     secondary = Color(0xFFFFA3D5),
-    background = Color(0xFF0B1020),
+    background = Color(0xFF12091F),
     onBackground = Color(0xFFE4ECFF),
-    surface = Color(0xFF151B32),
+    surface = Color(0xFF211431),
     onSurface = Color(0xFFE4ECFF),
-    surfaceVariant = Color(0xFF262747),
+    surfaceVariant = Color(0xFF2D1A43),
     onSurfaceVariant = Color(0xFFC1C9E6),
-    outline = Color(0xFF7886AF),
+    outline = Color(0xFFB35AD6),
 )
 
 private val typography = Typography(

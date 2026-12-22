@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.background
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeManager
@@ -59,7 +60,9 @@ fun DizzyWorkspace() {
     var apps by remember { mutableStateOf(emptyMap<String,List<String>>()) }
     var russian by rememberSaveable { mutableStateOf(false) }
     var clock by remember { mutableStateOf("") }
-    val panel = Color(0xF222253E)
+    val panel = Color(0xEE160B28)
+    val neonPink = Color(0xFFFF43D0)
+    val neonCyan = Color(0xFF45F4D6)
     LaunchedEffect(menu, selected) { apps = withContext(Dispatchers.IO) { manager.desktopApps() } }
     LaunchedEffect(Unit) {
         while (true) {
@@ -80,7 +83,12 @@ fun DizzyWorkspace() {
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Box {
-            Image(painterResource(R.drawable.railway), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Box(Modifier.fillMaxSize().background(Color(0xFF12091F))) {
+                Canvas(Modifier.fillMaxSize()) {
+                    for (i in 0..10) drawLine(neonPink.copy(alpha = 0.18f), Offset(size.width * i / 10f, 0f), Offset(size.width * (i + 1) / 11f, size.height), 2f)
+                    for (i in 0..8) drawLine(neonCyan.copy(alpha = 0.11f), Offset(0f, size.height * i / 8f), Offset(size.width, size.height * (i + 1) / 9f), 1f)
+                }
+            }
             if (welcome) {
                 Surface(Modifier.fillMaxSize(), color = Color(0xB80B1020)) {
                     Row(Modifier.fillMaxSize().padding(horizontal = 46.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -96,6 +104,14 @@ fun DizzyWorkspace() {
             }
             if (!welcome) run {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    Surface(Modifier.fillMaxWidth().height(54.dp), color = panel, border = BorderStroke(1.dp, neonPink)) {
+                        Row(Modifier.fillMaxSize().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("//", color = neonPink, style = MaterialTheme.typography.headlineSmall)
+                            Text("Dizzy-Desktop", color = Color.White, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 12.dp))
+                            Spacer(Modifier.weight(1f))
+                            Text("⌁  ◖  ▰  |  $clock", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
                         if (windowOpen && maxWidth > 0.dp && maxHeight > 0.dp) {
                             val workspaceWidth = maxWidth.value
@@ -146,7 +162,7 @@ fun DizzyWorkspace() {
                             )
                         }
                         if (menu) {
-                            Surface(Modifier.align(Alignment.BottomStart).widthIn(max = 360.dp).fillMaxHeight(),
+                            Surface(Modifier.align(Alignment.Center).widthIn(max = 560.dp).fillMaxHeight(0.55f),
                                 shape = RoundedCornerShape(18.dp), color = panel, contentColor = Color.White) {
                                 Column(Modifier.padding(14.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -156,11 +172,15 @@ fun DizzyWorkspace() {
                                             Text("Linux для телефона", color = Color.White)
                                         }
                                     }
-                                    OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
+                                    Text(">_  Команды", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                                    OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(top = 12.dp), singleLine = true,
                                         label = { Text("Поиск приложений") })
                                     val names = (listOf("Firefox ESR","Links","Debian","Устройство") + apps.keys.sorted()).distinct()
                                     val matches = names.filter { it.contains(search.trim(), ignoreCase = true) }
                                     LazyColumn(Modifier.weight(1f)) {
+                                        item { TextButton(onClick = { selected = "Terminal"; menu = false }, modifier = Modifier.fillMaxWidth()) { Text(">_   Открыть терминал", Modifier.fillMaxWidth()) } }
+                                        item { TextButton(onClick = { selected = "Files"; menu = false }, modifier = Modifier.fillMaxWidth()) { Text("▱   Открыть файлы", Modifier.fillMaxWidth()) } }
+                                        item { TextButton(onClick = { selected = "Debian"; windowOpen = true; menu = false }, modifier = Modifier.fillMaxWidth()) { Text("⚙   Настройки системы", Modifier.fillMaxWidth()) } }
                                         items(matches) { name ->
                                             TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
                                                 selected = name
@@ -184,7 +204,7 @@ fun DizzyWorkspace() {
                         color = panel, contentColor = Color.White,
                     ) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { menu = !menu; search = "" }) { Text("✦  Приложения") }
+                            TextButton(onClick = { menu = !menu; search = "" }) { Text(">_  Команды") }
                             VerticalDivider(Modifier.height(20.dp))
                             TextButton(onClick = { selected = "Firefox ESR"; menu = false; runtimeWindow = true; windowOpen = true }) { Text("Firefox") }
                             Spacer(Modifier.weight(1f))

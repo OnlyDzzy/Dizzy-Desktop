@@ -27,6 +27,7 @@ private const val REPO = "library/debian"
 class DebianRuntimeManager(private val context: Context) {
     private val rootfs = File(context.filesDir, "linux/debian/rootfs")
     private val userHome = File(context.filesDir, "linux/profile/home/dizzy")
+    private val catalogDir = File(context.filesDir, "linux/catalog")
     private val profileMarker = File(userHome, ".dizzy-profile")
     fun profileReady() = profileMarker.isFile
     fun ensureProfile() {
@@ -128,6 +129,9 @@ class DebianRuntimeManager(private val context: Context) {
         if (File(firefoxDir, ".catalog-installed").isFile && result.none { it.id == "firefox-esr" }) {
             result += DebianApp("firefox-esr", "Firefox ESR", listOf("firefox-esr"), "Интернет", "firefox-esr")
         }
+        if (File(catalogDir, "gnome-system-monitor.installed").isFile && result.none { it.id == "gnome-system-monitor" }) {
+            result += DebianApp("gnome-system-monitor", "Системный монитор", listOf("system-monitor"), "Система", "gnome-system-monitor")
+        }
         return result
     }
 
@@ -194,6 +198,12 @@ class DebianRuntimeManager(private val context: Context) {
             progress?.invoke("Подключение встроенного Firefox ESR…")
             firefoxDir.mkdirs()
             File(firefoxDir, ".catalog-installed").writeText("embedded-firefox-esr")
+            return@withContext
+        }
+        if (name == "gnome-system-monitor") {
+            progress?.invoke("Подключение системного монитора Dizzy…")
+            catalogDir.mkdirs()
+            File(catalogDir, "gnome-system-monitor.installed").writeText("dizzy-system-monitor")
             return@withContext
         }
         val log = File.createTempFile("apt-", ".log", context.cacheDir)

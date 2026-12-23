@@ -192,6 +192,10 @@ impl Desktop {
     }
 
     pub fn input(&mut self, kind: i32, x: f32, y: f32, time: u32) {
+        // Android touch and mouse input can arrive without a client frame
+        // callback. Keep the last committed Linux frame visible while the
+        // client handles the pointer or scroll event.
+        self.repaint = true;
         let serial = self.next_serial();
         if self.inactive {
             return;
@@ -228,6 +232,18 @@ impl Desktop {
                 if code & 256 != 0 {
                     k.key(release, time, 42, wl_keyboard::KeyState::Released);
                 }
+            }
+            return;
+        }
+        if x < 0. && matches!(kind, -5 | -6) {
+            let key = if y > 0. { 109 } else { 104 }; // PageDown / PageUp
+            for k in self
+                .keyboards
+                .iter()
+                .filter(|k| k.is_alive() && k.id().same_client_as(&surface.id()))
+            {
+                k.key(press, time, key, wl_keyboard::KeyState::Pressed);
+                k.key(release, time, key, wl_keyboard::KeyState::Released);
             }
             return;
         }

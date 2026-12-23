@@ -74,7 +74,7 @@ impl Desktop {
         if !active {
             self.dismiss();
         }
-        self.viewport = Some((width.clamp(320, 2048), height.clamp(180, 1536)));
+        self.viewport = Some((width.clamp(320, 4096), height.clamp(180, 4096)));
         if self.inactive == active {
             self.inactive = !active;
             let serial = self.next_serial();
@@ -107,6 +107,10 @@ impl Desktop {
                 }
             }
         }
+    }
+
+    pub fn output_size(&self) -> (usize, usize) {
+        self.viewport.map(|(w, h)| (w as usize, h as usize)).unwrap_or((0, 0))
     }
 
     // Only one outstanding configure per role. Collapse drag events until the client acks.

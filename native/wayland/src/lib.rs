@@ -359,9 +359,9 @@ impl Frame {
     }
 }
 impl Window {
-    fn present(&self, buffer: &Frame, frame: &[u8]) -> io::Result<()> {
+    fn present(&self, buffer: &Frame, frame: &[u8], target_width: usize, target_height: usize) -> io::Result<()> {
         let geometry = unsafe {
-            ANativeWindow_setBuffersGeometry(self.0, buffer.width as i32, buffer.height as i32, 1)
+            ANativeWindow_setBuffersGeometry(self.0, target_width as i32, target_height as i32, 1)
         };
         if geometry != 0 {
             return Err(io::Error::other("Surface geometry rejected"));
@@ -373,18 +373,21 @@ impl Window {
         let output = unsafe { output.assume_init() };
         let valid = !output.bits.is_null()
             && output.format == 1
-            && output.width as usize == buffer.width
-            && output.height as usize == buffer.height
+            && output.width as usize == target_width
+            && output.height as usize == target_height
             && output.stride >= output.width;
         if valid {
-            for (y, row) in frame.chunks_exact(buffer.width * 4).enumerate() {
-                unsafe {
-                    std::ptr::copy_nonoverlapping(
-                        row.as_ptr(),
-                        output.bits.cast::<u8>().add(y * output.stride as usize * 4),
-                        row.len(),
-                    )
-                };
+            let width = output.width as usize;
+            let height = output.height as usize;
+            let stride = output.stride as usize;
+            for y in 0..height {
+                let source_y = y * buffer.height / height;
+                let source = &frame[source_y * buffer.width * 4..(source_y + 1) * buffer.width * 4];
+                let destination = unsafe { std::slice::from_raw_parts_mut(output.bits.cast::<u8>().add(y * stride * 4), width * 4) };
+                for x in 0..width {
+                    let source_x = x * buffer.width / width;
+                    destination[x * 4..x * 4 + 4].copy_from_slice(&source[source_x * 4..source_x * 4 + 4]);
+                }
             }
         }
         let posted = unsafe { ANativeWindow_unlockAndPost(self.0) };
@@ -528,7 +531,8 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
                 if let Some(window) = &c.window {
                     let mixed = c.desktop.composite(base);
                     // A disappearing Android surface is not a Wayland disconnect.
-                    if window.present(base, mixed.as_deref().unwrap_or(&base.pixels)).is_err() {
+                    let (width, height) = c.desktop.output_size();
+                    if window.present(base, mixed.as_deref().unwrap_or(&base.pixels), width, height).is_err() {
                         c.desktop.repaint = true;
                     }
                 }

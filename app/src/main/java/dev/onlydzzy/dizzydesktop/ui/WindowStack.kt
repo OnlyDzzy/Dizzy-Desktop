@@ -15,6 +15,9 @@ internal class DesktopTask(val name: String, val args: List<String>?, val slot: 
     fun frame(w: Float, h: Float): WindowBounds {
         if (maximized) return WindowBounds(0f,0f,w,h)
         val fraction = (slot % 4) * .22f + .12f
+        // The Android view below derives the Linux client viewport from its actual
+        // measured content size. Keep the saved desktop frame stable while that
+        // content is resized.
         val width = minOf(w * .7f, 760f)
         val height = h * .84f
         return (bounds ?: WindowBounds((w-width)*fraction,(h-height)*fraction,width,height)).fit(w,h)

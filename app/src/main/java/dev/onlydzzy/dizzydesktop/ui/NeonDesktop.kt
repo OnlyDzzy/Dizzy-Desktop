@@ -105,7 +105,15 @@ internal fun Glyph(id: Int, tint: Color, side: Dp) {
 }
 
 @Composable
-internal fun NeonDock(active: String, running: List<String>, space: Int, overview: Boolean, manage: () -> Unit, modifier: Modifier, launch: (String)->Unit) {
+internal fun NeonDock(active: String, running: List<String>, space: Int, overview: Boolean, collapsed: Boolean, manage: () -> Unit, restore: () -> Unit, modifier: Modifier, launch: (String)->Unit) {
+    if (collapsed) {
+        Box(modifier.glass(18).size(74.dp), contentAlignment = Alignment.Center
+        ) {
+            Image(painterResource(R.drawable.dizzy_launcher), "Открыть dock", Modifier.size(48.dp)
+                .clickable(onClick = restore))
+        }
+        return
+    }
     val names = listOf("Terminal","Files","Firefox ESR","Debian","Устройство","Команды")
     val labels = listOf("Терминал","Файлы","Firefox ESR","Debian","Настройки системы","Команды")
     Row(modifier.glass(16).horizontalScroll(rememberScrollState()).padding(horizontal=14.dp)) {

@@ -44,12 +44,11 @@ impl Role {
         target: (i32, i32, bool),
     ) {
         let (width, height, active) = target;
-        let mut states = (xdg_toplevel::State::Maximized as u32)
-            .to_ne_bytes()
-            .to_vec();
-        if active {
-            states.extend((xdg_toplevel::State::Activated as u32).to_ne_bytes());
-        }
+        let states = if active {
+            (xdg_toplevel::State::Activated as u32).to_ne_bytes().to_vec()
+        } else {
+            Vec::new()
+        };
         window.configure(width, height, states);
         self.shell.configure(serial);
         self.pending_serial = Some(serial);

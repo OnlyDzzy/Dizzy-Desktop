@@ -75,7 +75,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 }
             }
             if (waylandOpen) {
-                Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = androidx.compose.ui.Alignment.Center) {
                     val defaultError = stringResource(R.string.wayland_failed)
                     WaylandPreviewView(
                         Modifier.fillMaxSize(), session = task.session, resolution = stack.resolution, active = active,

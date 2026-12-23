@@ -38,14 +38,16 @@ internal fun WaylandPreviewView(
     val renderPercent by rememberUpdatedState(resolution)
     fun updateViewport(view: TextureView) {
         if (view.width <= 0 || view.height <= 0) return
-        val scale = (view.resources.displayMetrics.density / 1.65f).coerceAtLeast(1f)
-        val width = view.width / scale * renderPercent / 100f
-        val height = view.height / scale * renderPercent / 100f
-        // Telegram's fixed-height welcome screen has no scroll container.
-        val telegram = desktopArgs?.firstOrNull()?.substringAfterLast('/') in setOf("telegram", "telegram-desktop")
+        // Compose may resize the Android view without recreating it. The Linux
+        // client must receive the exact current content geometry every time.
+        // Wayland buffers and XWayland geometry are measured in physical
+        // pixels. Using dp here makes the client render only part of a
+        // fullscreen TextureView and leaves a black strip on high-density
+        // phones.
+        val width = view.width * renderPercent / 100f
+        val height = view.height * renderPercent / 100f
         viewport.set(BrowserInput(if (focused) -2 else -3,
-            if (telegram) (width * (720f / height).coerceAtLeast(1f)).coerceIn(900f, 1080f) else width,
-            if (telegram) height.coerceAtLeast(720f) else height))
+            width.coerceAtLeast(320f), height.coerceAtLeast(180f)))
     }
     val action by rememberUpdatedState(onWindowAction)
     val ru by rememberUpdatedState(russian)
@@ -264,7 +266,9 @@ internal fun WaylandPreviewView(
                 }
 
                 override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
-                override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+                override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+                    updateViewport(view)
+                }
                 override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
                     view.removeCallbacks(showMenu)
                     popup?.dismiss()
@@ -272,6 +276,9 @@ internal fun WaylandPreviewView(
                     output = null
                     return true
                 }
+            }
+            view.addOnLayoutChangeListener { changed, _, _, _, _, _, _, _, _ ->
+                updateViewport(view)
             }
         }
     }, update = { view ->

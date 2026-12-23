@@ -125,10 +125,12 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                         }
                     }
                     if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
-                        NeonDock(if (menu) "Команды" else stack.active?.name.orEmpty(), stack.current.map { it.name }, stack.space, overview, {
+                        NeonDock(if (menu) "Команды" else stack.active?.name.orEmpty(), stack.current.map { it.name }, stack.space, overview,
+                            stack.active?.maximized == true, {
                                 menu = false
                                 overview = !overview
                             },
+                            { stack.active?.maximized = false },
                             Modifier.align(Alignment.CenterHorizontally).padding(bottom = 6.dp)) {
                             overview = false
                             if (it == "Команды") {

@@ -16,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -43,6 +45,8 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
     var menu by rememberSaveable { mutableStateOf(stack.tasks.isEmpty()) }
     var search by rememberSaveable { mutableStateOf("") }
     var welcome by rememberSaveable { mutableStateOf(false) }
+    var dockX by remember { mutableFloatStateOf(0f) }
+    var dockY by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(stack.received) {
         if (stack.received > 0) {
@@ -88,14 +92,14 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                 }
             }
             if (!welcome) run {
-                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Box(Modifier.fillMaxSize()) {
                     fun launchItem(name: String) {
                         val target = if (name != "Устройство" && !manager.installed()) "Debian" else name
                         stack.open(target, if (target == "Firefox ESR") null else apps[target])
                         menu = false
                         search = ""
                     }
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
                         if (maxHeight >= 145.dp && maxWidth >= 420.dp) {
                             if (stack.showMonitor) LiveMonitor(Modifier.align(Alignment.BottomStart).widthIn(max = maxWidth * 0.27f).padding(start = 12.dp, bottom = 8.dp))
                             if (stack.showAssistant) AssistantTab({ overview = false; menu = !menu }, Modifier.align(Alignment.CenterEnd))
@@ -131,7 +135,17 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                                 overview = !overview
                             },
                             { stack.active?.maximized = false },
-                            Modifier.align(Alignment.CenterHorizontally).padding(bottom = 6.dp)) {
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .offset { androidx.compose.ui.unit.IntOffset(dockX.toInt(), dockY.toInt()) }
+                                .pointerInput(Unit) {
+                                    detectDragGestures { change, delta ->
+                                        change.consume()
+                                        dockX += delta.x
+                                        dockY += delta.y
+                                    }
+                                }
+                                .padding(bottom = 8.dp)) {
                             overview = false
                             if (it == "Команды") {
                                 menu = !menu

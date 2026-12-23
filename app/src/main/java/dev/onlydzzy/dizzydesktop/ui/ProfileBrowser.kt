@@ -23,7 +23,6 @@ import kotlinx.coroutines.*
 internal fun ProfileBrowser(manager: DebianRuntimeManager) {
     val context = LocalContext.current
     val resolver = context.contentResolver
-    val files = manager.files
     val scope = rememberCoroutineScope()
     var path by rememberSaveable { mutableStateOf(listOf<String>()) }
     var selected by rememberSaveable { mutableStateOf("") }
@@ -36,26 +35,23 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager) {
     LaunchedEffect(path, refresh) {
         rows = emptyList()
         try {
-            rows = withContext(Dispatchers.IO) {
-                manager.ensureProfile()
-                files.list(path)
-            }
+            rows = manager.withProfileFiles { it.list(path) }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { status = "Не удалось открыть папку" }
     }
-    fun runOperation(operation: suspend CoroutineScope.(List<String>) -> String) {
+    fun runOperation(operation: suspend CoroutineScope.(List<String>, ProfileStorage) -> String) {
         val target = path
         busy = true
         status = ""
         scope.launch {
-            try { status = withContext(Dispatchers.IO) { operation(target) } }
+            try { status = manager.withProfileFiles { operation(target, it) } }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { status = e.message ?: "Не удалось скопировать файл" }
             finally { busy = false; refresh++ }
         }
     }
     val importer = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        if (uri != null) runOperation { parts ->
+        if (uri != null) runOperation { parts, files ->
             val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Документ"
             val saved = requireNotNull(resolver.openInputStream(uri)).use { input ->
@@ -66,7 +62,7 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager) {
     }
     val exporter = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
         val name = selected
-        if (uri != null) runOperation { parts ->
+        if (uri != null) runOperation { parts, files ->
             files.export(parts, name).use { input ->
                 requireNotNull(resolver.openOutputStream(uri,"wt")).use { output ->
                     files.transfer(input, output) { ensureActive() }
@@ -114,7 +110,7 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager) {
             text={ OutlinedTextField(name,{ newFolder=it },singleLine=true,label={ Text("Название") }) },
             confirmButton={ TextButton(enabled=name.isNotBlank(),onClick={
                 newFolder=null
-                runOperation { files.create(it,name); "Папка создана" }
+                runOperation { parts, files -> files.create(parts,name); "Папка создана" }
             }) { Text("Создать") } },
             dismissButton={ TextButton(onClick={ newFolder=null }) { Text("Отмена") } })
     }

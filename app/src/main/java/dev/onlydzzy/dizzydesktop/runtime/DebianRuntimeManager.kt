@@ -17,6 +17,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 data class DebianRuntimeStatus(val installed: Boolean, val sizeBytes: Long)
+private val profileGate = Any()
+private var copyingProfile = false
 private val aptLock = kotlinx.coroutines.sync.Mutex()
 data class DebianApp(val id: String, val name: String, val exec: List<String>, val category: String, val packageName: String?)
 data class DizzyFile(val name: String, val directory: Boolean, val size: Long)
@@ -30,11 +32,41 @@ class DebianRuntimeManager(private val context: Context) {
     private val userHome = File(context.filesDir, "linux/profile/home/dizzy")
     private val profileMarker = File(userHome, ".dizzy-profile")
     fun profileReady() = profileMarker.isFile
-    fun ensureProfile() {
+    private val archive = ProfileArchive(userHome)
+    fun ensureProfile() = synchronized(profileGate) {
+        check(!copyingProfile) { "Профиль занят" }
+        archive.recover()
+        prepareHome()
+    }
+
+    private fun prepareHome() {
         userHome.mkdirs()
         listOf("Downloads", "Documents", "Pictures", "Videos", "Desktop", ".config", ".local/share").forEach { File(userHome, it).mkdirs() }
         if (!profileMarker.exists()) profileMarker.writeText("Dizzy user profile\n")
     }
+    internal suspend fun transferProfile(uri: android.net.Uri, password: CharArray, restore: Boolean): Int =
+        withContext(Dispatchers.IO) {
+            aptLock.withLock {
+                synchronized(profileGate) {
+                    check(!copyingProfile)
+                    archive.recover()
+                    prepareHome()
+                    copyingProfile = true
+                }
+                try {
+                    val resolver = context.contentResolver
+                    val job = coroutineContext
+                    if (restore) requireNotNull(resolver.openInputStream(uri)).use {
+                        archive.restore(it, password) { job.ensureActive() }
+                    } else requireNotNull(resolver.openOutputStream(uri, "wt")).use {
+                        archive.write(it, password) { job.ensureActive() }
+                    }
+                } finally {
+                    synchronized(profileGate) { copyingProfile = false }
+                }
+            }
+        }
+
     fun status() = DebianRuntimeStatus(File(rootfs, ".dizzy-debian-installed").isFile, rootfs.walkTopDown().onEnter { !java.nio.file.Files.isSymbolicLink(it.toPath()) }.filter { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) }.sumOf { it.length() })
 
     suspend fun install(progress: suspend (Int) -> Unit): DebianRuntimeStatus = withContext(Dispatchers.IO) {
@@ -274,7 +306,15 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         else -> "Система"
     }
 
-    internal val files = ProfileStorage(userHome)
+    private val files = ProfileStorage(userHome)
+
+    internal suspend fun <T> withProfileFiles(action: suspend (ProfileStorage) -> T): T =
+        withContext(Dispatchers.IO) {
+            aptLock.withLock {
+                ensureProfile()
+                action(files)
+            }
+        }
 
     fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576): Process {
         val x11 = DesktopBackend.needsX11(args.first())

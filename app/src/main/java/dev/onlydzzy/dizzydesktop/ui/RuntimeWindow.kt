@@ -48,6 +48,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var apps by remember { mutableStateOf(emptyList<DebianApp>()) }
     var appCategory by remember { mutableStateOf("Все") }
     var showApps by remember { mutableStateOf(false) }
+    var profile by remember { mutableStateOf(false) }
     var recovery by remember { mutableStateOf(false) }
     var showCatalog by remember { mutableStateOf(false) }
     var refreshApps by remember { mutableIntStateOf(0) }
@@ -104,6 +105,8 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                         }
                     }
                 }
+            } else if (profile) {
+                ProfileBackupPanel(manager, exclusive) { profile = false }
             } else if (recovery && status.installed) {
                 PackageRecoveryPanel(manager, { recovery = false }, { refreshApps++ })
             } else if (showCatalog && status.installed) {
@@ -119,6 +122,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(showApps && !showCatalog, { showApps = true; showCatalog = false }, label = { Text("Установленные") })
                     FilterChip(showCatalog,enabled = !busy,onClick = { showApps = true; showCatalog = true }, label = { Text("Каталог") })
+                    FilterChip(false, { profile = true }, enabled = !busy, label = { Text("Профиль") })
                     if (status.installed) FilterChip(false, { recovery = true }, enabled = !busy,
                         label = { Text("Восстановление") })
                     FilterChip(false, { launchApp("Files") }, label = { Text("Файлы") })

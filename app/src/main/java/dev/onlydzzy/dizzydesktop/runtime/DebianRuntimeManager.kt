@@ -83,7 +83,7 @@ class DebianRuntimeManager(private val context: Context) {
         }
     }
 
-    suspend fun remove() = withContext(Dispatchers.IO) { if (rootfs.exists()) rootfs.deleteRecursively(); firefoxDir.deleteRecursively() }
+    suspend fun remove() = withContext(Dispatchers.IO) { aptLock.withLock { if (rootfs.exists()) rootfs.deleteRecursively(); firefoxDir.deleteRecursively() } }
 
 
     private fun commandBuilder(command: List<String>, bindings: List<String> = emptyList(), binary: String = "libdizzyproot.so", user: Boolean = false): ProcessBuilder {
@@ -146,7 +146,34 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     private fun indexes() = File(rootfs, "var/lib/apt/lists").listFiles().orEmpty()
         .filter { it.isFile && it.name.endsWith("_binary-arm64_Packages") }
 
-    private fun apt(args: List<String>, online: Boolean = true): String {
+    private fun apt(args: List<String>, online: Boolean = true) = packageCommand(listOf(
+        "/usr/bin/apt-get","-o","APT::Sandbox::User=root","-o","Acquire::GzipIndexes=false",
+        "-o","Acquire::Languages=none","-o","Acquire::EnableSrvRecords=false",
+        "-o","APT::Update::Error-Mode=any","-o","Acquire::Retries=1",
+        "-o","Acquire::http::Timeout=30") + args, online)
+
+    private fun inspectPackages(): PackageHealth {
+        check(installed()) { "Debian не установлен" }
+        val audit = packageCommand(listOf("/usr/bin/dpkg", "--audit"), false)
+        val pending = PackageRecovery.pending(File(rootfs, "var/lib/dpkg/status").bufferedReader())
+        return PackageHealth(pending, audit.trim().take(1200))
+    }
+
+    internal suspend fun packageHealth() = withContext(Dispatchers.IO) {
+        aptLock.withLock { inspectPackages() }
+    }
+
+    internal suspend fun configurePending(expected: List<String>) = withContext(Dispatchers.IO) {
+        aptLock.withLock {
+            check(expected.isNotEmpty() && inspectPackages().pending == expected) {
+                "Список пакетов изменился. Повторите проверку."
+            }
+            packageCommand(listOf("/usr/bin/dpkg", "--configure", "-a"), false)
+            inspectPackages()
+        }
+    }
+
+    private fun packageCommand(command: List<String>, online: Boolean): String {
         val temp = File(context.cacheDir,"apt-tmp").apply { mkdirs() }
         val hosts = File(temp,"hosts")
         if (online) {
@@ -157,15 +184,11 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         if (online) mounts.addAll(listOf("-b","${hosts.absolutePath}:/etc/hosts"))
         val log = File.createTempFile("apt-", ".log",context.cacheDir)
         try {
-            val process = commandBuilder(listOf("/usr/bin/env","LC_ALL=C","DEBIAN_FRONTEND=noninteractive",
-                "/usr/bin/apt-get","-o","APT::Sandbox::User=root","-o","Acquire::GzipIndexes=false",
-                "-o","Acquire::Languages=none","-o","Acquire::EnableSrvRecords=false",
-                "-o","APT::Update::Error-Mode=any","-o","Acquire::Retries=1",
-                "-o","Acquire::http::Timeout=30") + args, mounts, "libfoxproot.so")
+            val process = commandBuilder(listOf("/usr/bin/env","LC_ALL=C","DEBIAN_FRONTEND=noninteractive") + command, mounts, "libfoxproot.so")
                 .redirectOutput(log).start()
             if (!process.waitFor(15,TimeUnit.MINUTES)) {
                 process.destroyForcibly()
-                error("Истекло время операции APT")
+                error("Истекло время операции с пакетами Debian")
             }
             val result = log.readText()
             check(process.exitValue() == 0) {

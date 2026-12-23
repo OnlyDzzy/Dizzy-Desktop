@@ -48,6 +48,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var apps by remember { mutableStateOf(emptyList<DebianApp>()) }
     var appCategory by remember { mutableStateOf("Все") }
     var showApps by remember { mutableStateOf(false) }
+    var recovery by remember { mutableStateOf(false) }
     var showCatalog by remember { mutableStateOf(false) }
     var refreshApps by remember { mutableIntStateOf(0) }
     LaunchedEffect(status.installed, refreshApps, showCatalog) {
@@ -103,6 +104,8 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                         }
                     }
                 }
+            } else if (recovery && status.installed) {
+                PackageRecoveryPanel(manager, { recovery = false }, { refreshApps++ })
             } else if (showCatalog && status.installed) {
                 PackageCatalog(manager, { showCatalog = false }, { refreshApps++ })
             } else Column(
@@ -113,9 +116,11 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(stringResource(R.string.debian_runtime_title), style = MaterialTheme.typography.titleLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(showApps && !showCatalog, { showApps = true; showCatalog = false }, label = { Text("Установленные") })
                     FilterChip(showCatalog,enabled = !busy,onClick = { showApps = true; showCatalog = true }, label = { Text("Каталог") })
+                    if (status.installed) FilterChip(false, { recovery = true }, enabled = !busy,
+                        label = { Text("Восстановление") })
                     FilterChip(false, { launchApp("Files") }, label = { Text("Файлы") })
                 }
                 if (showApps && !showCatalog && status.installed) {

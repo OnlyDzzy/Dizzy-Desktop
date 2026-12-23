@@ -12,6 +12,13 @@ data class DebianPackage(
         "firefox-esr" -> "Firefox ESR"
         "gnome-system-monitor" -> "Системный монитор"
         "telegram-desktop" -> "Telegram Desktop"
+        "thunderbird" -> "Thunderbird"
+        "chromium" -> "Chromium"
+        "keepassxc" -> "KeePassXC"
+        "filezilla" -> "FileZilla"
+        "obs-studio" -> "OBS Studio"
+        "transmission-gtk" -> "Transmission"
+        "evince" -> "Просмотр документов"
         else -> id
     }
 }

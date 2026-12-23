@@ -126,3 +126,5 @@ Firefox ESR использует собственную панель вклад�
 Официальный Linux-архив Telegram с сайта Telegram публикуется для x86_64 и не устанавливается напрямую в Debian ARM64. Dizzy использует пакет Debian ARM64. Доступность и запуск проверяются отдельно для каждого приложения.
 
 Проверка Telegram Desktop на эмуляторе Android 16: пакет `telegram-desktop` версии `5.7.2+ds-2~bpo13+2` найден в trixie-backports, установлен через «Каталог», создал `org.telegram.desktop.desktop`, а окно Telegram открылось через XWayland. В окне отображается приветственный экран Telegram с кнопкой Start Messaging.
+
+Очередь следующей проверки GUI-приложений включает Thunderbird, Chromium, KeePassXC, FileZilla, OBS Studio, Transmission и Evince. Наличие пакета ARM64 в каталоге не считается доказательством полной совместимости. Для каждого приложения нужно проверить установку, `.desktop`-запись, окно, ввод и завершение.

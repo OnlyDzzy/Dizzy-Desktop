@@ -39,7 +39,13 @@ internal fun WaylandPreviewView(
     fun updateViewport(view: TextureView) {
         if (view.width <= 0 || view.height <= 0) return
         val scale = (view.resources.displayMetrics.density / 1.65f).coerceAtLeast(1f)
-        viewport.set(BrowserInput(if (focused) -2 else -3, view.width / scale * renderPercent / 100f, view.height / scale * renderPercent / 100f))
+        val width = view.width / scale * renderPercent / 100f
+        val height = view.height / scale * renderPercent / 100f
+        // Telegram's fixed-height welcome screen has no scroll container.
+        val telegram = desktopArgs?.firstOrNull()?.substringAfterLast('/') in setOf("telegram", "telegram-desktop")
+        viewport.set(BrowserInput(if (focused) -2 else -3,
+            if (telegram) (width * (720f / height).coerceAtLeast(1f)).coerceIn(900f, 1080f) else width,
+            if (telegram) height.coerceAtLeast(720f) else height))
     }
     val action by rememberUpdatedState(onWindowAction)
     val ru by rememberUpdatedState(russian)
@@ -124,8 +130,10 @@ internal fun WaylandPreviewView(
             }
             view.setOnGenericMotionListener { _, event ->
                 if (focused && event.actionMasked == MotionEvent.ACTION_SCROLL) {
-                    inputs.trySend(BrowserInput(-6, -1f, -event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 32))
-                    true
+                    val steps = -event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                    if (steps == 0f || !steps.isFinite()) return@setOnGenericMotionListener false
+                    pointer(event, false)
+                    inputs.trySend(BrowserInput(-6, -1f, steps)).isSuccess
                 } else false
             }
             view.setOnHoverListener { _, event -> pointer(event, false); true }

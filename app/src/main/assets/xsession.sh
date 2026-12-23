@@ -9,6 +9,9 @@ export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SAL_USE_VCLPLUGIN=gen
 # This avoids a black surface after touch scrolling in Qt applications such as Telegram.
 export LIBGL_ALWAYS_SOFTWARE=1 QT_X11_NO_MITSHM=1 QT_XCB_GL_INTEGRATION=none QT_OPENGL=software
 export QT_QUICK_BACKEND=software QSG_RHI_BACKEND=software
+case "${1##*/}" in
+    telegram-desktop|telegram) export QT_XCB_NO_XI2=1 ;;
+esac
 unset SESSION_MANAGER
 touch "$XAUTHORITY"
 xauth -f "$XAUTHORITY" add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"

@@ -235,24 +235,12 @@ impl Desktop {
             }
             return;
         }
-        if x < 0. && matches!(kind, -5 | -6) {
-            let key = if y > 0. { 109 } else { 104 }; // PageDown / PageUp
-            for k in self
-                .keyboards
-                .iter()
-                .filter(|k| k.is_alive() && k.id().same_client_as(&surface.id()))
-            {
-                k.key(press, time, key, wl_keyboard::KeyState::Pressed);
-                k.key(release, time, key, wl_keyboard::KeyState::Released);
-            }
-            return;
-        }
-        let target = if x < 0. {
-            (
-                self.hover.clone().unwrap_or_else(|| surface.clone()),
-                0.,
-                0.,
-            )
+        let scroll = matches!(kind, -5 | -6);
+        let target = if scroll {
+            let Some(hover) = self.hover.clone().filter(|s| self.entered && s.is_alive()) else {
+                return;
+            };
+            (hover, 0., 0.)
         } else {
             let Some(t) = self.pointer_target(
                 surface.clone(),
@@ -272,26 +260,27 @@ impl Desktop {
             .iter()
             .filter(|p| p.id().same_client_as(&surface.id()))
         {
-            if x < 0. {
-                if changed && self.entered {
-                    if let Some(old) = self.hover.as_ref().filter(|s| s.is_alive()) {
-                        p.leave(serial, old)
+            if scroll {
+                // Motion was dispatched at the event location before this axis frame.
+                let axis = wl_pointer::Axis::VerticalScroll;
+                if p.version() >= 5 {
+                    if kind == -6 {
+                        p.axis_source(wl_pointer::AxisSource::Wheel);
+                        let steps = y.trunc() as i32;
+                        if p.version() >= 8 {
+                            let units = (y * 120.).round() as i32;
+                            if units != 0 {
+                                p.axis_value120(axis, units);
+                            }
+                        } else if steps != 0 {
+                            p.axis_discrete(axis, steps);
+                        }
+                    } else {
+                        p.axis_source(wl_pointer::AxisSource::Finger);
                     }
                 }
-                if !self.entered || changed {
-                    p.enter(serial, surface, target.1, target.2)
-                }
-                p.motion(time, target.1, target.2);
-                if p.version() >= 5 {
-                    let source = if kind == -6 {
-                        wl_pointer::AxisSource::Wheel
-                    } else {
-                        wl_pointer::AxisSource::Finger
-                    };
-                    p.axis_source(source);
-                    p.axis_discrete(wl_pointer::Axis::VerticalScroll, (y / 10.0).round() as i32);
-                }
-                p.axis(time, wl_pointer::Axis::VerticalScroll, y as f64);
+                let distance = if kind == -6 { y * 10. } else { y };
+                p.axis(time, axis, distance as f64);
             } else {
                 if changed && self.entered {
                     if let Some(old) = self.hover.as_ref().filter(|s| s.is_alive()) {
@@ -342,7 +331,7 @@ impl Desktop {
 
 pub(crate) fn register(display: &DisplayHandle) {
     display.create_global::<Compositor, xdg_wm_base::XdgWmBase, _>(1, ());
-    display.create_global::<Compositor, wl_seat::WlSeat, _>(5, ());
+    display.create_global::<Compositor, wl_seat::WlSeat, _>(8, ());
     display.create_global::<Compositor, wl_output::WlOutput, _>(3, ());
     display.create_global::<Compositor, manager::WlDataDeviceManager, _>(3, ());
     display.create_global::<Compositor, wl_subcompositor::WlSubcompositor, _>(1, ());

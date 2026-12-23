@@ -4,6 +4,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.PowerManager
+import android.os.Process
+import java.io.File
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -251,8 +253,26 @@ internal fun AssistantTab(open:()->Unit, modifier:Modifier) {
     }
 }
 
-private data class Sample(val cpu: Float?, val ram: Long, val memory: Long, val disk: Long, val capacity: Long,
-                          val battery: Float?, val thermal: Int?)
+private data class Sample(val cpu: Float?, val ram: Long, val memory: Long, val disk: Long?, val capacity: Long,
+                          val battery: Float?, val thermal: Int?, val processes: Int, val rss: Boolean)
+
+private fun dizzyProcesses(): List<ProcessReading> {
+    val uid = Process.myUid()
+    val pages = android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)
+    return File("/proc").listFiles().orEmpty().mapNotNull { dir ->
+        val pid = dir.name.toIntOrNull() ?: return@mapNotNull null
+        runCatching {
+            if (android.system.Os.stat(dir.path).st_uid != uid) return@runCatching null
+            val stat = File(dir, "stat").readText()
+            val pss = runCatching {
+                File(dir, "smaps_rollup").useLines { lines ->
+                    lines.first { it.startsWith("Pss:") }.substringAfter(':').trim().substringBefore(' ').toLong() * 1024
+                }
+            }.getOrNull()
+            processReading(pid, stat, pages, pss)
+        }.getOrNull()
+    }
+}
 
 private fun thermalLabel(status: Int?) = when (status) {
     PowerManager.THERMAL_STATUS_NONE -> "Норма"
@@ -268,31 +288,55 @@ private fun thermalLabel(status: Int?) = when (status) {
 internal fun LiveMonitor(modifier:Modifier, expanded: Boolean = false) {
     val context=LocalContext.current.applicationContext
     var minimized by remember { mutableStateOf(false) }
-    var sample by remember { mutableStateOf<Sample?>(null) }
-    var history by remember { mutableStateOf(emptyList<Float>()) }
-    LaunchedEffect(minimized) {
-        if(minimized) return@LaunchedEffect
-        var lastTime=android.os.SystemClock.elapsedRealtime()
-        var lastCpu=android.os.Process.getElapsedCpuTime()
-        while(isActive) {
-            val now=android.os.SystemClock.elapsedRealtime()
-            val cpu=android.os.Process.getElapsedCpuTime()
-            val usage=if(now-lastTime<100) null else
-                ((cpu-lastCpu).toFloat()/(now-lastTime)/Runtime.getRuntime().availableProcessors()).coerceIn(0f,1f)
-            lastTime=now
-            lastCpu=cpu
-            sample=withContext(Dispatchers.IO) {
-                val info=android.app.ActivityManager.MemoryInfo()
+    var appMode by remember { mutableStateOf(false) }
+    var sample by remember(appMode) { mutableStateOf<Sample?>(null) }
+    var history by remember(appMode) { mutableStateOf(emptyList<Float>()) }
+    LaunchedEffect(minimized, appMode, expanded) {
+        if (minimized) return@LaunchedEffect
+        val hz = android.system.Os.sysconf(android.system.OsConstants._SC_CLK_TCK)
+        val cores = Runtime.getRuntime().availableProcessors()
+        var lastTime = 0L
+        var lastCpu = 0L
+        var previous = emptyList<ProcessReading>()
+        var storage: Long? = null
+        var nextStorage = 0L
+        while (isActive) {
+            val current = withContext(Dispatchers.IO) {
+                val info = android.app.ActivityManager.MemoryInfo()
                 context.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(info)
-                val disk=android.os.StatFs(context.filesDir.path)
+                val disk = android.os.StatFs(context.filesDir.path)
+                val processes = if (appMode) dizzyProcesses() else emptyList()
+                val now = android.os.SystemClock.elapsedRealtime()
+                val cpu = Process.getElapsedCpuTime()
+                val elapsed = now - lastTime
+                val usage = when {
+                    lastTime == 0L || elapsed < 100 -> null
+                    appMode -> processUsage(previous, processes, elapsed, hz, cores)
+                    else -> ((cpu-lastCpu).toFloat()/elapsed/cores).coerceIn(0f,1f)
+                }
+                lastTime = now
+                lastCpu = cpu
+                previous = processes
+                val rss = processes.any { it.pss == null }
+                val memory = if (appMode) processes.sumOf { if (rss) it.rss else it.pss!! }
+                    else info.totalMem - info.availMem
+                if (appMode && now >= nextStorage) {
+                    storage = runCatching {
+                        context.getSystemService(android.app.usage.StorageStatsManager::class.java)
+                            .queryStatsForUid(context.applicationInfo.storageUuid, Process.myUid())
+                            .let { it.appBytes + it.dataBytes }
+                    }.getOrNull()
+                    nextStorage = now + 60000
+                }
                 val battery = if (expanded) context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
                     ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
                     ?.takeUnless { it == Int.MIN_VALUE }?.div(10f) else null
                 val thermal = if (expanded) context.getSystemService(PowerManager::class.java).currentThermalStatus else null
-                Sample(usage,info.totalMem-info.availMem,info.totalMem,disk.totalBytes-disk.availableBytes,
-                    disk.totalBytes, battery, thermal)
+                Sample(usage, memory, info.totalMem, if (appMode) storage else disk.totalBytes-disk.availableBytes,
+                    disk.totalBytes, battery, thermal, processes.size, rss)
             }
-            if(usage!=null) history=(history+usage).takeLast(40)
+            sample = current
+            current.cpu?.let { history = (history + it).takeLast(40) }
             delay(3000)
         }
     }
@@ -310,10 +354,7 @@ internal fun LiveMonitor(modifier:Modifier, expanded: Boolean = false) {
                         Text(thermalLabel(s.thermal), color = pink, fontSize = 20.sp)
                     }
                 }
-                fun amount(a:Long,b:Long)="%.1f / %.1f GiB".format(a/1073741824.0,b/1073741824.0)
-                Meter(8,"CPU Dizzy",s.cpu?.let { "%.1f%%".format(it*100) } ?: "—",s.cpu ?: 0f, true)
-                Meter(9,"RAM",amount(s.ram,s.memory),s.ram.toFloat()/s.memory, true)
-                Meter(10,"Диск",amount(s.disk,s.capacity),s.disk.toFloat()/s.capacity, true)
+                ResourceMeters(s, appMode, true)
                 Canvas(Modifier.fillMaxWidth().height(32.dp)) {
                     val peak = history.maxOrNull()?.coerceAtLeast(.02f) ?: 1f
                     history.zipWithNext().forEachIndexed { i,(a,b) ->
@@ -322,25 +363,32 @@ internal fun LiveMonitor(modifier:Modifier, expanded: Boolean = false) {
                             Offset((i+1)*step,size.height*(1-b/peak)), 2.dp.toPx())
                     }
                 }
-                Text("CPU Dizzy  ·  последние 2 минуты", color = lilac, fontSize = 12.sp)
+                Text(if (appMode) "${s.processes} процессов · Dizzy и Linux" else "CPU основного процесса · последние 2 минуты", color = lilac, fontSize = 12.sp)
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Система", Modifier.clickable { appMode = false }.padding(8.dp), color = if (!appMode) ice else lilac)
+                Text("Dizzy + Linux", Modifier.clickable { appMode = true }.padding(8.dp), color = if (appMode) ice else lilac)
             }
         }
         return
     }
     BoxWithConstraints(modifier.widthIn(max=204.dp).fillMaxWidth(1f).heightIn(max=170.dp).glass(14)) {
         Column {
-            Row(Modifier.fillMaxWidth().height(32.dp).clickable { minimized=!minimized }.padding(horizontal=14.dp),
-                verticalAlignment=Alignment.CenterVertically) {
-                Glyph(7,pink,21.dp)
-                Text("Система",Modifier.weight(1f).padding(start=9.dp),color=lilac,fontSize=15.sp)
-                Text(if(minimized) "+" else "−",color=lilac)
+            Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment=Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).fillMaxHeight().clickable(onClickLabel = "Сменить режим") {
+                    appMode = !appMode
+                }.padding(start=8.dp), verticalAlignment=Alignment.CenterVertically) {
+                    Glyph(7,pink,16.dp)
+                    Text(if (appMode) "Dizzy · ${sample?.processes ?: "…"} ⇄" else "Система ⇄",
+                        Modifier.padding(start=5.dp), color=ice, fontSize=12.sp, maxLines=1)
+                }
+                Box(Modifier.size(32.dp).clickable { minimized = !minimized },contentAlignment=Alignment.Center) {
+                    Text(if(minimized) "+" else "−",color=lilac)
+                }
             }
             Spacer(Modifier.fillMaxWidth().height(1.dp).background(Color(0x66645688)))
             if(!minimized) sample?.let { s ->
-                fun amount(a:Long,b:Long)="%.1f / %.1f GiB".format(a/1073741824.0,b/1073741824.0)
-                Meter(8,"CPU Dizzy",s.cpu?.let { "%.1f%%".format(it*100) } ?: "—",s.cpu ?: 0f)
-                Meter(9,"RAM",amount(s.ram,s.memory),s.ram.toFloat()/s.memory)
-                Meter(10,"Диск",amount(s.disk,s.capacity),s.disk.toFloat()/s.capacity)
+                ResourceMeters(s, appMode, false)
                 if(this@BoxWithConstraints.maxHeight>=158.dp) Canvas(Modifier.padding(horizontal=14.dp,vertical=6.dp).fillMaxWidth().height(19.dp)
                     .border(1.dp,Color(0xff65517b),RoundedCornerShape(4.dp)).padding(3.dp)) {
                     val peak=history.maxOrNull()?.coerceAtLeast(.02f) ?: 1f
@@ -355,6 +403,16 @@ internal fun LiveMonitor(modifier:Modifier, expanded: Boolean = false) {
 }
 
 @Composable
+private fun ResourceMeters(s: Sample, app: Boolean, large: Boolean) {
+    fun amount(value: Long, total: Long) = if (app) "%.0f MiB".format(value / 1048576.0)
+        else "%.1f / %.1f GiB".format(value / 1073741824.0, total / 1073741824.0)
+    Meter(8, if (app) "CPU всего" else "CPU Dizzy", s.cpu?.let { "%.1f%%".format(it * 100) } ?: "—", s.cpu ?: 0f, large)
+    Meter(9, if (!app) "RAM" else if (s.rss) "Σ RSS" else "PSS",
+        if (app && s.processes == 0) "—" else amount(s.ram,s.memory), s.ram.toFloat()/s.memory, large)
+    Meter(10,"Диск",s.disk?.let { amount(it,s.capacity) } ?: "—", (s.disk ?: 0L).toFloat()/s.capacity, large)
+}
+
+@Composable
 private fun Meter(id:Int,label:String,value:String,fraction:Float, large: Boolean = false) {
     val font = if (large) 15.sp else 11.sp
     Row(Modifier.fillMaxWidth().height(if (large) 36.dp else 31.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -365,7 +423,7 @@ private fun Meter(id:Int,label:String,value:String,fraction:Float, large: Boolea
                 Text(value,color=lilac,fontSize=font,lineHeight=font * 1.25f,maxLines=1)
             }
             Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xff493057))) {
-                Spacer(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(ice))
+                Spacer(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f,1f)).background(ice))
             }
         }
     }

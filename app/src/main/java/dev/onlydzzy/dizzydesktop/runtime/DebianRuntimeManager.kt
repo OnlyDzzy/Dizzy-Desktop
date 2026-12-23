@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 data class DebianRuntimeStatus(val installed: Boolean, val sizeBytes: Long)
+private val audioGate = Any()
 private val profileGate = Any()
 private var copyingProfile = false
 private val aptLock = kotlinx.coroutines.sync.Mutex()
@@ -346,10 +347,42 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             }
         }
 
+    internal fun startAudio(directory: File): LinuxAudio? = runCatching {
+        val prefix = File(context.filesDir, "linux/audio-1")
+        synchronized(audioGate) {
+            if (!prefix.isDirectory) {
+                val partial = File(prefix.parentFile, "audio.partial")
+                partial.deleteRecursively()
+                context.assets.open("audio.tgz").use { extractStream(it, partial) }
+                check(partial.renameTo(prefix))
+            }
+        }
+        val lib = "/opt/audio/usr/lib"
+        val arch = "$lib/aarch64-linux-gnu"
+        val modules = "$lib/pulse-17.0+dfsg1/modules"
+        val server = commandBuilder(listOf("/usr/bin/env", "HOME=/tmp", "PULSE_RUNTIME_PATH=/tmp",
+            "PULSE_STATE_PATH=/tmp", "XDG_RUNTIME_DIR=/tmp", "TMPDIR=/tmp",
+            "LD_LIBRARY_PATH=$arch:$arch/pulseaudio:$modules",
+            "/opt/audio/usr/bin/pulseaudio", "-n", "--daemonize=no", "--use-pid-file=no",
+            "--log-target=stderr", "--exit-idle-time=-1", "--disable-shm=yes",
+            "--realtime=no", "--high-priority=no", "--dl-search-path=$modules",
+            "-L", "module-pipe-sink file=/tmp/pcm sink_name=android format=s16le rate=48000 channels=2",
+            "-L", "module-suspend-on-idle timeout=1",
+            "-L", "module-native-protocol-unix socket=/tmp/pulse.sock auth-anonymous=1"),
+            listOf("-b", "${directory.absolutePath}:/tmp", "-b", "${prefix.absolutePath}:/opt/audio"),
+            "libfoxproot.so", user = true).redirectOutput(File(directory, "pulse.log")).start()
+        val bridge = LinuxAudio(server, directory)
+        val socket = File(directory, "pulse.sock")
+        val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+        while (server.isAlive && !socket.exists() && android.os.SystemClock.elapsedRealtime() < deadline)
+            Thread.sleep(25)
+        bridge
+    }.onFailure { android.util.Log.w("DizzyAudio", "PulseAudio unavailable", it) }.getOrNull()
+
     fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576): Process {
         val x11 = DesktopBackend.needsX11(args.first())
         val env = mutableListOf("/usr/bin/env", "GSETTINGS_BACKEND=memory", "NO_AT_BRIDGE=1",
-            "XDG_RUNTIME_DIR=/tmp", "TMPDIR=/tmp", "WAYLAND_DISPLAY=wayland-0", "LANG=C.UTF-8")
+            "PULSE_SERVER=unix:/tmp/pulse.sock", "XDG_RUNTIME_DIR=/tmp", "TMPDIR=/tmp", "WAYLAND_DISPLAY=wayland-0", "LANG=C.UTF-8")
         val shm = File(directory, "shm").apply { mkdir() }
         if (x11) {
             check(DesktopBackend.support.take(4).all { it in DebianIndex.installed(rootfs) }) {
@@ -374,13 +407,15 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         val fonts = File(prefix, "usr/share/fonts").absolutePath
         val env = listOf(
             "/usr/bin/env", "HOME=$session", "TMPDIR=$session", "XDG_RUNTIME_DIR=$session",
+            "PULSE_SERVER=unix:$session/pulse.sock",
             "XDG_DATA_DIRS=/opt/dizzy/usr/share", "XKB_CONFIG_ROOT=/opt/dizzy/usr/share/X11/xkb",
             "GDK_BACKEND=wayland", "MOZ_ENABLE_WAYLAND=1", "WAYLAND_DISPLAY=wayland-0",
             "MOZ_CRASHREPORTER_DISABLE=1", "GSETTINGS_BACKEND=memory", "FONTCONFIG_FILE=$session/fonts.conf",
-            "LD_LIBRARY_PATH=/opt/dizzy/usr/lib/aarch64-linux-gnu:/opt/dizzy/usr/lib/firefox-esr",
+            "LD_LIBRARY_PATH=/opt/dizzy/usr/lib/aarch64-linux-gnu:/opt/dizzy/usr/lib/firefox-esr:/opt/audio/usr/lib/aarch64-linux-gnu:/opt/audio/usr/lib/aarch64-linux-gnu/pulseaudio",
         )
         return commandBuilder(env + args, listOf(
-            "-b", "${prefix.absolutePath}:/opt/dizzy", "-b", "${directory.absolutePath}:$session",
+            "-b", "${prefix.absolutePath}:/opt/dizzy",
+            "-b", "${context.filesDir}/linux/audio-1:/opt/audio", "-b", "${directory.absolutePath}:$session",
             "-b", "${directory.absolutePath}/shm:/dev/shm", "-b", fonts,
             *(if (profile == null) emptyArray() else arrayOf("-b", "${profile.absolutePath}:/tmp/dizzy-runtime/profile")),
         ), "libfoxproot.so")

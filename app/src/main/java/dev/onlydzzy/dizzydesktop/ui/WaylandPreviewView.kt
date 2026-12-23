@@ -237,10 +237,12 @@ internal fun WaylandPreviewView(
                     scrollDistance += delta
                     if (kotlin.math.abs(scrollDistance) >= 2f) {
                         val scale = 576f / view.height.coerceAtLeast(1)
-                        inputs.trySend(BrowserInput(-5, -1f, delta * scale))
-                        scrollDistance = 0f
+                        if (inputs.trySend(BrowserInput(-5, -1f, scrollDistance * scale)).isSuccess)
+                            scrollDistance = 0f
                     }
                     lastY = event.y
+                    // The initial down already selected the scroll target.
+                    return@setOnTouchListener true
                 }
                 pointer(event, !moved && event.actionMasked == MotionEvent.ACTION_UP)
                 true

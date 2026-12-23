@@ -74,7 +74,9 @@ impl Desktop {
         if !active {
             self.dismiss();
         }
-        self.viewport = Some((width.clamp(320, 4096), height.clamp(180, 4096)));
+        let viewport = Some((width.clamp(320, 4096), height.clamp(180, 4096)));
+        self.repaint |= self.viewport != viewport;
+        self.viewport = viewport;
         if self.inactive == active {
             self.inactive = !active;
             let serial = self.next_serial();
@@ -195,10 +197,7 @@ impl Desktop {
     }
 
     pub fn input(&mut self, kind: i32, x: f32, y: f32, time: u32) {
-        // Android touch and mouse input can arrive without a client frame
-        // callback. Keep the last committed Linux frame visible while the
-        // client handles the pointer or scroll event.
-        self.repaint = true;
+        // Surface commits schedule draws. Input alone does not change the pixels.
         let serial = self.next_serial();
         if self.inactive {
             return;

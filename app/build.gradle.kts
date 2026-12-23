@@ -64,8 +64,8 @@ android {
         applicationId = "dev.onlydzzy.dizzydesktop"
         minSdk = 30
         targetSdk = 36
-        versionCode = 37
-        versionName = "0.1.35"
+        versionCode = 38
+        versionName = "0.1.36"
     }
 
     buildFeatures {
@@ -132,4 +132,11 @@ val packageFirefox by tasks.registering(Exec::class) {
 }
 android.sourceSets.getByName("main").assets.srcDir(firefoxAssets)
 android.androidResources.noCompress.add("tgz")
-tasks.named("preBuild") { dependsOn(packageFirefox) }
+val packageAudio by tasks.registering(Exec::class) {
+    val source = rootProject.file("native/firefox")
+    inputs.files(source.resolve("package.py"), source.resolve("audio.lock"))
+    val archive = firefoxAssets.get().file("audio.tgz").asFile
+    outputs.file(archive)
+    commandLine("python3", source.resolve("package.py"), rootProject.file(".tooling/fox/deb"), archive)
+}
+tasks.named("preBuild") { dependsOn(packageFirefox, packageAudio) }

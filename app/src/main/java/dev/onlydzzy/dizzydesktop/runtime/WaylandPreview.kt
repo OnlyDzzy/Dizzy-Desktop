@@ -48,7 +48,9 @@ internal object WaylandPreview {
                 val handle = open(File(directory, "wayland-0").absolutePath)
                 check(handle != 0L) { "Wayland unavailable" }
                 var client: Process? = null
+                var audio: LinuxAudio? = null
                 try {
+                    if (firefox || desktopArgs != null) audio = manager.startAudio(directory)
                     val size = viewport.get()
                     val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs,
                         size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576)
@@ -109,6 +111,7 @@ internal object WaylandPreview {
                 } finally {
                     // Closing the display disconnects the Linux client.
                     close(handle)
+                    audio?.close()
                     if (firefox) client?.destroy()
                     if (client != null && !client.waitFor(1, TimeUnit.SECONDS)) {
                         client.destroyForcibly()

@@ -325,7 +325,7 @@ unsafe extern "C" {
     fn ANativeWindow_unlockAndPost(window: *mut libc::c_void) -> i32;
 }
 
-struct Window(*mut libc::c_void);
+struct Window(*mut libc::c_void, (usize, usize));
 impl Drop for Window {
     fn drop(&mut self) {
         unsafe { ANativeWindow_release(self.0) };
@@ -339,11 +339,14 @@ struct Frame {
 impl Frame {
     fn read(buffer: &Buffer) -> io::Result<Self> {
         let mut frame = vec![0; buffer.width * buffer.height * 4];
+        let packed = buffer.stride == buffer.width * 4;
+        if packed {
+            buffer.pool.0.read_exact_at(&mut frame, buffer.offset)?;
+        }
         for (y, row) in frame.chunks_exact_mut(buffer.width * 4).enumerate() {
-            buffer
-                .pool
-                .0
-                .read_exact_at(row, buffer.offset + (y * buffer.stride) as u64)?;
+            if !packed {
+                buffer.pool.0.read_exact_at(row, buffer.offset + (y * buffer.stride) as u64)?;
+            }
             for pixel in row.chunks_exact_mut(4) {
                 pixel.swap(0, 2);
                 if !buffer.alpha {
@@ -359,12 +362,15 @@ impl Frame {
     }
 }
 impl Window {
-    fn present(&self, buffer: &Frame, frame: &[u8], target_width: usize, target_height: usize) -> io::Result<()> {
-        let geometry = unsafe {
-            ANativeWindow_setBuffersGeometry(self.0, target_width as i32, target_height as i32, 1)
-        };
-        if geometry != 0 {
-            return Err(io::Error::other("Surface geometry rejected"));
+    fn present(&mut self, buffer: &Frame, frame: &[u8], target_width: usize, target_height: usize) -> io::Result<()> {
+        if self.1 != (target_width, target_height) {
+            let geometry = unsafe {
+                ANativeWindow_setBuffersGeometry(self.0, target_width as i32, target_height as i32, 1)
+            };
+            if geometry != 0 {
+                return Err(io::Error::other("Surface geometry rejected"));
+            }
+            self.1 = (target_width, target_height);
         }
         let mut output = std::mem::MaybeUninit::uninit();
         if unsafe { ANativeWindow_lock(self.0, output.as_mut_ptr(), std::ptr::null_mut()) } != 0 {
@@ -384,6 +390,10 @@ impl Window {
                 let source_y = y * buffer.height / height;
                 let source = &frame[source_y * buffer.width * 4..(source_y + 1) * buffer.width * 4];
                 let destination = unsafe { std::slice::from_raw_parts_mut(output.bits.cast::<u8>().add(y * stride * 4), width * 4) };
+                if width == buffer.width {
+                    destination.copy_from_slice(source);
+                    continue;
+                }
                 for x in 0..width {
                     let source_x = x * buffer.width / width;
                     destination[x * 4..x * 4 + 4].copy_from_slice(&source[source_x * 4..source_x * 4 + 4]);
@@ -392,6 +402,7 @@ impl Window {
         }
         let posted = unsafe { ANativeWindow_unlockAndPost(self.0) };
         if !valid || posted != 0 {
+            self.1 = (0, 0);
             return Err(io::Error::other("Surface frame rejected"));
         }
         Ok(())
@@ -456,7 +467,7 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
         None
     } else {
         let ptr = unsafe { ANativeWindow_fromSurface(env.get_raw(), surface.as_raw()) };
-        (!ptr.is_null()).then(|| Window(ptr))
+        (!ptr.is_null()).then(|| Window(ptr, (0, 0)))
     };
     c.desktop.repaint = true;
 }
@@ -528,7 +539,7 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
         if std::mem::take(&mut c.desktop.repaint) {
             if let Some(base) = &c.base {
                 c.presented = true;
-                if let Some(window) = &c.window {
+                if let Some(window) = &mut c.window {
                     let mixed = c.desktop.composite(base);
                     // A disappearing Android surface is not a Wayland disconnect.
                     let (width, height) = c.desktop.output_size();

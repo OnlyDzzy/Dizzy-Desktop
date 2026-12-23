@@ -134,6 +134,7 @@ internal fun WaylandPreviewView(
             var startX = 0f
             var startY = 0f
             var lastY = 0f
+            var scrollDistance = 0f
             var popup: PopupWindow? = null
             fun contextMenu(x: Float, y: Float) {
                 if (focused && view.width > 0 && view.height > 0)
@@ -200,6 +201,7 @@ internal fun WaylandPreviewView(
                         startX = event.x
                         startY = event.y
                         lastY = startY
+                        scrollDistance = 0f
                         moved = false
                     }
                     MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(startX-event.x) + kotlin.math.abs(startY-event.y) > 12) {
@@ -221,7 +223,13 @@ internal fun WaylandPreviewView(
                     }
                 }
                 if (moved && event.actionMasked == MotionEvent.ACTION_MOVE && !event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) {
-                    inputs.trySend(BrowserInput(0, -1f, (lastY - event.y) * 576 / view.height.coerceAtLeast(1)))
+                    val delta = lastY - event.y
+                    scrollDistance += delta
+                    if (kotlin.math.abs(scrollDistance) >= 2f) {
+                        val scale = 576f / view.height.coerceAtLeast(1)
+                        inputs.trySend(BrowserInput(0, -1f, delta * scale))
+                        scrollDistance = 0f
+                    }
                     lastY = event.y
                 }
                 pointer(event, !moved && event.actionMasked == MotionEvent.ACTION_UP)

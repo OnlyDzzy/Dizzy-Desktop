@@ -134,3 +134,7 @@ Firefox ESR использует собственную панель вклад�
 Для X11-приложений XWayland теперь получает размер фактической области Wayland-окна Dizzy. Это устраняет рассинхронизацию буфера и окна, которая могла давать чёрную область у GIMP и других Qt/GTK-приложений. Жесты вертикальной прокрутки передаются всем Linux-приложениям, включая Telegram Desktop, а не только Firefox.
 
 На очищенном эмуляторе через графический каталог установлен Evince `48.1-3+deb13u1` для ARM64. В процессе установки Debian остановился на post-install `dictionaries-common`, после повторной конфигурации `dpkg --configure -a` Evince получил статус `install ok installed`, а `.desktop`-файлы `org.gnome.Evince.desktop` и `org.gnome.Evince-previewer.desktop` появились в rootfs.
+
+### 0.1.22. Сенсорная прокрутка Linux-окон
+
+Для жестов пальцем в окне Linux добавлены накопление движения и полноценные Wayland-события прокрутки с источником `finger` и дискретным шагом. Это исправляет прокрутку в XWayland-приложениях, включая Telegram Desktop, GIMP и другие Qt/GTK-клиенты. Обновлённый APK имеет versionCode 24 и versionName 0.1.22.

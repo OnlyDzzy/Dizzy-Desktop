@@ -257,6 +257,10 @@ impl Desktop {
             .filter(|p| p.id().same_client_as(&surface.id()))
         {
             if x < 0. {
+                if p.version() >= 5 {
+                    p.axis_source(wl_pointer::AxisSource::Finger);
+                    p.axis_discrete(wl_pointer::Axis::VerticalScroll, (y / 10.0).round() as i32);
+                }
                 p.axis(time, wl_pointer::Axis::VerticalScroll, y as f64);
             } else {
                 if changed && self.entered {

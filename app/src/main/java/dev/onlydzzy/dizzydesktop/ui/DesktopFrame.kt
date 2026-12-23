@@ -20,8 +20,11 @@ import androidx.compose.ui.unit.*
 internal fun DesktopFrame(task: DesktopTask, stack: WindowStack, w: Float, h: Float,
                           active: Boolean, focus: () -> Unit, content: @Composable () -> Unit) {
     val hidden = task.minimized || task.space != stack.space
-    val frame = task.frame(w,h)
-    val density = LocalDensity.current.density
+    val density = LocalDensity.current
+    val densityValue = density.density
+    val topInset = with(density) { WindowInsets.safeDrawing.getTop(density).toDp().value }
+    val contentHeight = (h - topInset).coerceAtLeast(1f)
+    val frame = task.frame(w, contentHeight).let { it.copy(y = it.y + topInset) }
     val currentFocus by rememberUpdatedState(focus)
     val accent = if (active) Color(0xff53f9de) else Color(0xff9d75b6)
     val shape = RoundedCornerShape(12.dp)
@@ -35,8 +38,8 @@ internal fun DesktopFrame(task: DesktopTask, stack: WindowStack, w: Float, h: Fl
         if (!task.maximized) detectDragGestures { event, delta ->
             event.consume()
             val old = task.frame(w,h)
-            val dx = delta.x / density
-            val dy = delta.y / density
+            val dx = delta.x / densityValue
+            val dy = delta.y / densityValue
             task.bounds = if (resize) old.resize(dx,dy,w,h)
                 else old.copy(x=old.x+dx,y=old.y+dy).fit(w,h)
         }
@@ -59,7 +62,7 @@ internal fun DesktopFrame(task: DesktopTask, stack: WindowStack, w: Float, h: Fl
                             val delta = change.positionChange()
                             change.consume()
                             val old = task.frame(w,h)
-                            task.bounds = old.copy(x=old.x+delta.x/density,y=old.y+delta.y/density).fit(w,h)
+                            task.bounds = old.copy(x=old.x+delta.x/densityValue,y=old.y+delta.y/densityValue-topInset).fit(w,h)
                         }
                     } while (change.pressed)
                 }

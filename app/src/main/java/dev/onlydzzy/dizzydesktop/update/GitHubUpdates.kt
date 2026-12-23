@@ -69,21 +69,30 @@ internal object GitHubUpdates {
     }
 
     suspend fun check(context: Context): UpdateCheck = withContext(Dispatchers.IO) {
-        val release = getJson("$REPOSITORY/releases/latest") ?: run {
+        // Do not rely on GitHub's single `latest` release. Older clients must
+        // be able to jump over any number of intermediate versions, and a
+        // manually published release may temporarily be newer by its tag date.
+        val releases = getJsonArray("$REPOSITORY/releases?per_page=100") ?: run {
             if (getJson(REPOSITORY) == null) throw IOException("Update repository unavailable")
             return@withContext UpdateCheck.NoRelease
         }
-        val assets = release.getJSONArray("assets")
-        val tag = release.getString("tag_name")
-        val candidates = (0 until assets.length()).mapNotNull { index ->
-            val asset = assets.getJSONObject(index)
-            val name = asset.optString("name")
-            val code = apkName.matchEntire(name)?.groupValues?.get(1)?.toLongOrNull()
-                ?: return@mapNotNull null
-            if (asset.optString("state") != "uploaded") return@mapNotNull null
-            code to asset
+        val candidates = buildList {
+            for (releaseIndex in 0 until releases.length()) {
+                val release = releases.optJSONObject(releaseIndex) ?: continue
+                if (release.optBoolean("draft") || release.optBoolean("prerelease")) continue
+                val assets = release.optJSONArray("assets") ?: continue
+                val tag = release.optString("tag_name")
+                for (assetIndex in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(assetIndex) ?: continue
+                    val name = asset.optString("name")
+                    val code = apkName.matchEntire(name)?.groupValues?.get(1)?.toLongOrNull()
+                        ?: continue
+                    if (asset.optString("state") == "uploaded") add(Triple(code, tag, asset))
+                }
+            }
         }
-        val (code, asset) = candidates.maxByOrNull { it.first } ?: return@withContext UpdateCheck.NoApk
+        val (code, tag, asset) = candidates.maxByOrNull { it.first }
+            ?: return@withContext UpdateCheck.NoApk
         val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
         if (code <= packageInfo.longVersionCode) return@withContext UpdateCheck.UpToDate
 
@@ -207,6 +216,27 @@ internal object GitHubUpdates {
                 }
             }
             return JSONObject(bytes.toString(Charsets.UTF_8.name()))
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun getJsonArray(url: String): org.json.JSONArray? {
+        val connection = open(URI(url), setOf("api.github.com"), "application/vnd.github+json")
+        try {
+            if (connection.responseCode == 404) return null
+            if (connection.responseCode != 200) throw IOException("GitHub HTTP ${connection.responseCode}")
+            val bytes = ByteArrayOutputStream()
+            connection.inputStream.use { input ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (bytes.size() + read > 4 * 1024 * 1024) throw IOException("Release metadata too large")
+                    bytes.write(buffer, 0, read)
+                }
+            }
+            return org.json.JSONArray(bytes.toString(Charsets.UTF_8.name()))
         } finally {
             connection.disconnect()
         }

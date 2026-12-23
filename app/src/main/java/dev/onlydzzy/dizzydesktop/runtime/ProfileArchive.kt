@@ -9,9 +9,14 @@ import javax.crypto.*
 import javax.crypto.spec.*
 
 /** Encrypted, versioned stream. Only regular files and directories are portable. */
-internal class ProfileArchive(private val home: File) {
+internal class ProfileArchive(private val home: File, private val firefox: File = File(home.parentFile, "firefox")) {
     private val stage = File(home.parentFile, ".dizzy-incoming")
     private val previous = File(home.parentFile, ".dizzy-previous")
+    private val meta = File(home.parentFile, ".dizzy-meta")
+    private val transaction = File(home.parentFile, ".dizzy-restoring")
+    private val targets = listOf(home, firefox, meta)
+    private fun old(index: Int) = File(home.parentFile, ".dizzy-old-$index")
+    private val magic2 = "DIZZY-PROFILE-2".toByteArray()
     private val magic = "DIZZY-PROFILE-1".toByteArray()
     private val block = 256 * 1024
 
@@ -51,9 +56,28 @@ internal class ProfileArchive(private val home: File) {
         })
     }
 
-    // Recover a process interruption between the two same-filesystem renames.
+    // A marker stays present until every new directory has been activated.
+    // Previously absent targets are represented by empty directories.
+    fun savedExtras(): ProfileExtras? = File(meta, "settings").takeIf { it.isFile }?.let {
+        ProfileExtras.parse(it.readText())
+    }
+
+    private val pending = File(meta, "pending")
+    fun pendingSettings() = if (pending.isFile) savedExtras() else null
+    fun settingsApplied() { pending.delete() }
+
     fun recover() {
         if (!home.exists() && previous.exists()) check(previous.renameTo(home))
+        if (transaction.exists()) {
+            targets.forEachIndexed { index, target ->
+                if (old(index).exists()) {
+                    clear(target)
+                    check(old(index).renameTo(target))
+                }
+            }
+            check(transaction.delete())
+        }
+        targets.indices.forEach { clear(old(it)) }
         clear(stage)
         if (home.isDirectory) clear(previous)
     }
@@ -65,13 +89,13 @@ internal class ProfileArchive(private val home: File) {
         require(parts.first() != ".cache")
     }
 
-    fun write(stream: OutputStream, password: CharArray, tick: () -> Unit): Int {
+    fun write(stream: OutputStream, password: CharArray, extras: ProfileExtras? = null, tick: () -> Unit): Int {
         require(password.size >= 10)
         require(Files.isDirectory(home.toPath(), LinkOption.NOFOLLOW_LINKS))
         val out = DataOutputStream(stream.buffered())
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val records = Records(password, salt)
-        out.write(magic)
+        out.write(if (extras == null) magic else magic2)
         out.write(salt)
         fun send(data: ByteArray, length: Int = data.size) {
             tick()
@@ -82,18 +106,21 @@ internal class ProfileArchive(private val home: File) {
         val buffer = ByteArray(block)
         var count = 0
         var entries = 0
-        fun visit(dir: File) {
+        fun visit(dir: File, root: File, prefix: String) {
             for (file in dir.listFiles() ?: throw IOException()) {
                 tick()
                 if (dir == home && file.name == ".cache") continue
                 val attr = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
                 if (!attr.isDirectory && !attr.isRegularFile) continue
-                val path = file.relativeTo(home).invariantSeparatorsPath
+                val local = file.relativeTo(root).invariantSeparatorsPath
+                if (root == firefox && local.substringBefore('/') !in setOf("phone", "monitor")) continue
+                if (root == firefox && local.substringAfter('/') in setOf("cache2", "startupCache", "shader-cache", "lock", ".parentlock", "parent.lock")) continue
+                val path = prefix + local
                 validate(path)
                 require(++entries <= 200_000)
                 if (attr.isDirectory) {
                     send("D$path".toByteArray())
-                    visit(file)
+                    visit(file, root, prefix)
                 } else {
                     send((if (file.canExecute()) "X$path" else "F$path").toByteArray())
                     Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
@@ -108,16 +135,27 @@ internal class ProfileArchive(private val home: File) {
                 }
             }
         }
-        visit(home)
+        if (extras != null) {
+            val manifest = extras.encode().toByteArray()
+            require(manifest.size <= block)
+            send(manifest)
+            if (firefox.exists()) {
+                require(Files.isDirectory(firefox.toPath(), LinkOption.NOFOLLOW_LINKS))
+                visit(firefox, firefox, "firefox/")
+            }
+        }
+        visit(home, home, if (extras == null) "" else "home/")
         check(File(home, ".dizzy-profile").isFile)
         send("END".toByteArray())
         out.flush()
         return count
     }
 
-    fun restore(stream: InputStream, password: CharArray, tick: () -> Unit): Int {
+    fun restore(stream: InputStream, password: CharArray, onRestored: (ProfileExtras?) -> Unit = {}, tick: () -> Unit): Int {
         val input = DataInputStream(stream.buffered())
-        require(ByteArray(magic.size).also(input::readFully).contentEquals(magic))
+        val version = ByteArray(magic.size).also(input::readFully)
+        val extended = version.contentEquals(magic2)
+        require(extended || version.contentEquals(magic))
         val records = Records(password, ByteArray(16).also(input::readFully))
         fun read(): ByteArray {
             tick()
@@ -130,12 +168,25 @@ internal class ProfileArchive(private val home: File) {
         var count = 0
         var entries = 0
         try {
+            val incoming = if (extended) File(stage, "home") else stage
+            val extras = if (extended) ProfileExtras.parse(read().decodeToString(throwOnInvalidSequence = true)) else null
+            if (extras != null) {
+                for (dir in listOf("home", "firefox", "meta")) check(File(stage, dir).mkdir())
+                File(stage, "meta/settings").writeText(extras.encode())
+                File(stage, "meta/pending").createNewFile()
+            }
             while (true) {
                 val header = read().decodeToString(throwOnInvalidSequence = true)
                 if (header == "END") break
                 require(++entries <= 200_000)
                 val path = header.drop(1)
                 validate(path)
+                if (extended) {
+                    require(path.startsWith("home/") || path.startsWith("firefox/phone/") ||
+                        path.startsWith("firefox/monitor/") || (header.first() == 'D' &&
+                        path in setOf("firefox/phone", "firefox/monitor")))
+                    validate(path.substringAfter('/'))
+                }
                 val file = File(stage, path)
                 when (header.first()) {
                     'D' -> check(file.mkdir())
@@ -153,15 +204,26 @@ internal class ProfileArchive(private val home: File) {
                     else -> error("Invalid entry")
                 }
             }
-            require(input.read() == -1 && File(stage, ".dizzy-profile").isFile)
+            require(input.read() == -1 && File(incoming, ".dizzy-profile").isFile)
             tick()
-            check(home.renameTo(previous))
-            if (!stage.renameTo(home)) {
-                check(previous.renameTo(home))
-                error("Could not activate profile")
+            val sources = if (extended) listOf(incoming, File(stage, "firefox"), File(stage, "meta"))
+                else listOf(incoming)
+            check(transaction.createNewFile())
+            try {
+                sources.forEachIndexed { index, source ->
+                    val target = targets[index]
+                    check(target.isDirectory || target.mkdirs())
+                    check(target.renameTo(old(index)))
+                    check(source.renameTo(target))
+                }
+                check(transaction.delete())
+            } catch (failure: Exception) {
+                recover()
+                throw failure
             }
+            onRestored(extras)
         } finally { clear(stage) }
-        runCatching { clear(previous) }
+        targets.indices.forEach { runCatching { clear(old(it)) } }
         return count
     }
 }

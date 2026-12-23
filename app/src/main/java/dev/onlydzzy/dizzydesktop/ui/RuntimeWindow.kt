@@ -106,7 +106,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                     }
                 }
             } else if (profile) {
-                ProfileBackupPanel(manager, exclusive) { profile = false }
+                ProfileBackupPanel(manager, exclusive, stack, { refreshApps++ }) { profile = false }
             } else if (recovery && status.installed) {
                 PackageRecoveryPanel(manager, { recovery = false }, { refreshApps++ })
             } else if (showCatalog && status.installed) {

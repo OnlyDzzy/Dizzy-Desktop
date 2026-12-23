@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -19,9 +20,10 @@ import dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeManager
 import kotlinx.coroutines.*
 
 @Composable
-internal fun ProfileBackupPanel(manager: DebianRuntimeManager, exclusive: Boolean, exit: () -> Unit) {
+internal fun ProfileBackupPanel(manager: DebianRuntimeManager, exclusive: Boolean, stack: WindowStack, changed: () -> Unit, exit: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var repeat by remember { mutableStateOf("") }
+    var apps by remember { mutableStateOf(false) }
     var source by remember { mutableStateOf<Uri?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -40,8 +42,17 @@ internal fun ProfileBackupPanel(manager: DebianRuntimeManager, exclusive: Boolea
         message = if (restore) "Проверяем и восстанавливаем профиль…" else "Шифруем профиль…"
         scope.launch {
             try {
-                val count = manager.transferProfile(uri, secret, restore)
-                message = if (restore) "Профиль восстановлен · файлов $count" else "Копия сохранена · файлов $count"
+                val (count, extras) = manager.transferProfile(uri, secret, restore, stack.snapshotOptions())
+                if (restore && extras != null) {
+                    stack.applyOptions(extras)
+                    stack.peer?.applyOptions(extras)
+                    apps = extras.packages.isNotEmpty()
+                }
+                message = when {
+                    !restore -> "Копия сохранена · файлов $count · приложений ${extras?.packages?.size}"
+                    extras == null -> "Старая копия · восстановлен только домашний каталог"
+                    else -> "Профиль восстановлен · файлов $count"
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -57,9 +68,13 @@ internal fun ProfileBackupPanel(manager: DebianRuntimeManager, exclusive: Boolea
         if (it != null) transfer(it, false)
     }
     val open = rememberLauncherForActivityResult(OpenDocument()) { source = it }
+    if (apps) {
+        RestoredApps(manager, changed, message) { apps = false }
+        return
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(enabled = !busy, onClick = exit) { Text("Назад") }
             for (mode in listOf(false, true)) {
                 FilterChip(restoring == mode, enabled = !busy, onClick = {
@@ -69,6 +84,7 @@ internal fun ProfileBackupPanel(manager: DebianRuntimeManager, exclusive: Boolea
                     message = ""
                 }, label = { Text(if (mode) "Восстановить" else "Создать копию") })
             }
+            TextButton(enabled = !busy, onClick = { apps = true; message = "" }) { Text("Приложения") }
         }
         if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.secondary)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -89,13 +105,13 @@ internal fun ProfileBackupPanel(manager: DebianRuntimeManager, exclusive: Boolea
                 else save.launch("Dizzy-${java.time.LocalDate.now()}.dizzy")
             }) { Text(if (restoring) "Выбрать копию" else "Сохранить в Android") }
             if (!restoring && repeat.isNotEmpty() && password != repeat) Text("Пароли не совпадают")
-            Text("Документы и настройки /home/dizzy, включая данные входа. Без .cache, ссылок, пакетов и встроенного Firefox. Сохраните пароль отдельно.", style = MaterialTheme.typography.bodySmall)
+            Text("Домашняя папка, Firefox обоих экранов, настройки и список приложений Debian. Копия содержит данные входа. Храните пароль отдельно.", style = MaterialTheme.typography.bodySmall)
         }
     }
     source?.let { uri ->
         AlertDialog(onDismissRequest = { source = null },
             title = { Text("Заменить профиль Debian?") },
-            text = { Text("Текущие файлы и настройки будут заменены содержимым копии. Изменения после её создания пропадут. Используйте только свою копию.") },
+            text = { Text("Копия заменит домашнюю папку, профили Firefox и настройки экранов. Старые копии заменяют только домашнюю папку. Установка программ выполняется отдельно. Используйте только свою копию.") },
             confirmButton = { TextButton(enabled = exclusive, onClick = {
                 source = null
                 transfer(uri, true)

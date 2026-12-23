@@ -30,11 +30,21 @@ internal class DesktopState(app: Application) : AndroidViewModel(app) {
                 if (saved != null) stack.load(saved, installed, apps)
                 else if (installed && prefs.getBoolean(stack.profileId, false)) stack.open("Firefox ESR", null)
             }
+            val restored = withContext(Dispatchers.IO) { manager.pendingSettings() }
+            if (restored != null) screens.forEach { it.applyOptions(restored) }
             // Write both displays together so a transfer cannot duplicate a process after restart.
+            var pending = restored != null
             snapshotFlow {
-                JSONObject().apply { screens.forEach { put(it.profileId, it.save()) } }.toString()
+                JSONObject().apply { screens.forEach { put(it.profileId, it.save()) } }.toString() to screens.any { it.restoredSettings }
             }.conflate().collect {
-                prefs.edit().putString("layout", it).apply()
+                val edit = prefs.edit().putString("layout", it.first)
+                if (pending || it.second) {
+                    if (withContext(Dispatchers.IO) { edit.commit() }) {
+                        manager.settingsApplied()
+                        pending = false
+                        screens.forEach { it.restoredSettings = false }
+                    }
+                } else edit.apply()
                 delay(120) // Coalesce continuous resizing and dragging.
             }
         }

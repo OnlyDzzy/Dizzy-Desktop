@@ -1,6 +1,8 @@
 package dev.onlydzzy.dizzydesktop.ui
 
 import androidx.compose.runtime.*
+import dev.onlydzzy.dizzydesktop.runtime.ProfileExtras
+import dev.onlydzzy.dizzydesktop.runtime.ScreenOptions
 
 internal class DesktopTask(val name: String, val args: List<String>?, val slot: Int, val profileId: String = "phone") {
     val session by lazy { LinuxSession(profileId) }
@@ -39,6 +41,29 @@ internal class WindowStack(
     internal var peer: WindowStack? = null
     val current get() = tasks.filter { it.space == space }
     val active get() = order.lastOrNull { !it.minimized && it.space == space }
+    private fun options() = ScreenOptions(showMonitor, showAssistant, keepAwake, russian, space, scale, resolution)
+
+    fun snapshotOptions(): ProfileExtras {
+        val other = peer?.options() ?: options()
+        return if (profileId == "phone") ProfileExtras(options(), other, emptyList())
+            else ProfileExtras(other, options(), emptyList())
+    }
+
+    var restoredSettings by mutableStateOf(false)
+
+    fun applyOptions(extras: ProfileExtras) {
+        restoredSettings = true
+        val options = if (profileId == "phone") extras.phone else extras.monitor
+        showMonitor = options.monitorWidget
+        showAssistant = options.assistant
+        keepAwake = options.keepAwake
+        russian = options.russian
+        scale = options.scale
+        resolution = options.resolution
+        space = options.space
+        tasks.firstOrNull { it.name == "Debian" }?.space = space
+    }
+
     fun ordered() = order.toList()
 
     fun move(task: DesktopTask, to: WindowStack): Boolean {

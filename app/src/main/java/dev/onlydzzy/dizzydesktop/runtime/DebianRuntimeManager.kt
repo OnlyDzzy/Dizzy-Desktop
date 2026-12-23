@@ -32,7 +32,24 @@ class DebianRuntimeManager(private val context: Context) {
     private val userHome = File(context.filesDir, "linux/profile/home/dizzy")
     private val profileMarker = File(userHome, ".dizzy-profile")
     fun profileReady() = profileMarker.isFile
-    private val archive = ProfileArchive(userHome)
+    private val archive = ProfileArchive(userHome, File(context.noBackupFilesDir, "firefox"))
+
+    internal fun pendingSettings() = synchronized(profileGate) {
+        if (copyingProfile) null else {
+            archive.recover()
+            archive.pendingSettings()
+        }
+    }
+
+    internal fun settingsApplied() = archive.settingsApplied()
+
+    internal suspend fun savedApps() = withContext(Dispatchers.IO) {
+        aptLock.withLock {
+            val names = archive.savedExtras()?.packages.orEmpty()
+            val local = if (installed()) DebianIndex.installed(rootfs).keys else emptySet()
+            names.associateWith { it in local }
+        }
+    }
     fun ensureProfile() = synchronized(profileGate) {
         check(!copyingProfile) { "Профиль занят" }
         archive.recover()
@@ -44,7 +61,7 @@ class DebianRuntimeManager(private val context: Context) {
         listOf("Downloads", "Documents", "Pictures", "Videos", "Desktop", ".config", ".local/share").forEach { File(userHome, it).mkdirs() }
         if (!profileMarker.exists()) profileMarker.writeText("Dizzy user profile\n")
     }
-    internal suspend fun transferProfile(uri: android.net.Uri, password: CharArray, restore: Boolean): Int =
+    internal suspend fun transferProfile(uri: android.net.Uri, password: CharArray, restore: Boolean, screens: ProfileExtras): Pair<Int, ProfileExtras?> =
         withContext(Dispatchers.IO) {
             aptLock.withLock {
                 synchronized(profileGate) {
@@ -56,10 +73,19 @@ class DebianRuntimeManager(private val context: Context) {
                 try {
                     val resolver = context.contentResolver
                     val job = coroutineContext
-                    if (restore) requireNotNull(resolver.openInputStream(uri)).use {
-                        archive.restore(it, password) { job.ensureActive() }
-                    } else requireNotNull(resolver.openOutputStream(uri, "wt")).use {
-                        archive.write(it, password) { job.ensureActive() }
+                    if (restore) {
+                        var restored: ProfileExtras? = null
+                        val count = requireNotNull(resolver.openInputStream(uri)).use { input ->
+                            archive.restore(input, password, { restored = it }) { job.ensureActive() }
+                        }
+                        count to restored
+                    } else {
+                        val ids = if (installed()) desktopApplications().map { it.id }.toSet() else emptySet()
+                        val extras = screens.copy(packages = ProfileExtras.owners(rootfs, ids))
+                        val count = requireNotNull(resolver.openOutputStream(uri, "wt")).use {
+                            archive.write(it, password, extras) { job.ensureActive() }
+                        }
+                        count to extras
                     }
                 } finally {
                     synchronized(profileGate) { copyingProfile = false }
@@ -282,6 +308,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 
     suspend fun installPackage(name: String, progress: (suspend (String) -> Unit)? = null) = withContext(Dispatchers.IO) {
         aptLock.withLock {
+            ensureBackportsSource()
             if (indexes().isEmpty()) {
                 progress?.invoke("Обновление списка пакетов…")
                 apt(listOf("update"))
@@ -359,6 +386,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     @Synchronized
     internal fun launchFirefox(directory: File, profileId: String): Process {
         File(directory, "shm").mkdir()
+        ensureProfile()
         File(directory, "profile").mkdir()
         require(profileId == "phone" || profileId == "monitor")
         val profile = File(context.noBackupFilesDir, "firefox/$profileId")

@@ -96,11 +96,11 @@ internal fun PackageCatalog(manager: DebianRuntimeManager, exit: () -> Unit, cha
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(item.name, style = MaterialTheme.typography.titleLarge)
             Text(message, color = MaterialTheme.colorScheme.primary)
-            Row {
-                Button(onClick = { confirm = null; load(item = item) }) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Button(modifier = Modifier.fillMaxWidth(), onClick = { confirm = null; load(item = item) }) {
                     Text(if (item.update) "Обновить" else "Установить")
                 }
-                TextButton(onClick = { confirm = null; message = "" }) { Text("Отмена") }
+                TextButton(modifier = Modifier.fillMaxWidth(), onClick = { confirm = null; message = "" }) { Text("Отмена") }
             }
             Text(item.id + " · " + item.version)
             Text(item.description)

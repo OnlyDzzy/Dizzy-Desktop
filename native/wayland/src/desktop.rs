@@ -257,8 +257,22 @@ impl Desktop {
             .filter(|p| p.id().same_client_as(&surface.id()))
         {
             if x < 0. {
+                if changed && self.entered {
+                    if let Some(old) = self.hover.as_ref().filter(|s| s.is_alive()) {
+                        p.leave(serial, old)
+                    }
+                }
+                if !self.entered || changed {
+                    p.enter(serial, surface, target.1, target.2)
+                }
+                p.motion(time, target.1, target.2);
                 if p.version() >= 5 {
-                    p.axis_source(wl_pointer::AxisSource::Finger);
+                    let source = if kind == -6 {
+                        wl_pointer::AxisSource::Wheel
+                    } else {
+                        wl_pointer::AxisSource::Finger
+                    };
+                    p.axis_source(source);
                     p.axis_discrete(wl_pointer::Axis::VerticalScroll, (y / 10.0).round() as i32);
                 }
                 p.axis(time, wl_pointer::Axis::VerticalScroll, y as f64);

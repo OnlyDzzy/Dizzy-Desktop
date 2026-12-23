@@ -64,8 +64,8 @@ android {
         applicationId = "dev.onlydzzy.dizzydesktop"
         minSdk = 30
         targetSdk = 36
-        versionCode = 25
-        versionName = "0.1.23"
+        versionCode = 26
+        versionName = "0.1.24"
     }
 
     buildFeatures {

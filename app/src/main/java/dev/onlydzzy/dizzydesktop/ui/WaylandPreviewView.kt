@@ -124,7 +124,7 @@ internal fun WaylandPreviewView(
             }
             view.setOnGenericMotionListener { _, event ->
                 if (focused && event.actionMasked == MotionEvent.ACTION_SCROLL) {
-                    inputs.trySend(BrowserInput(0, -1f, -event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 32))
+                    inputs.trySend(BrowserInput(-6, -1f, -event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 32))
                     true
                 } else false
             }
@@ -227,7 +227,7 @@ internal fun WaylandPreviewView(
                     scrollDistance += delta
                     if (kotlin.math.abs(scrollDistance) >= 2f) {
                         val scale = 576f / view.height.coerceAtLeast(1)
-                        inputs.trySend(BrowserInput(0, -1f, delta * scale))
+                        inputs.trySend(BrowserInput(-5, -1f, delta * scale))
                         scrollDistance = 0f
                     }
                     lastY = event.y

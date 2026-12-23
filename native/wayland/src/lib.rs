@@ -513,7 +513,7 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
             session.compositor.clipboard.copy();
         }
         session.compositor.clipboard.tick(session.compositor.active);
-        if kind >= 0 || kind == -4 {
+        if kind >= 0 || matches!(kind, -4 | -5 | -6) {
             session.compositor.desktop.input(
                 kind,
                 tap_x,

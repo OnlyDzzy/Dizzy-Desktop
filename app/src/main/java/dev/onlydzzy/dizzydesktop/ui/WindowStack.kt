@@ -35,6 +35,7 @@ internal class WindowStack(
     val tasks = mutableStateListOf<DesktopTask>()
     private val order = mutableStateListOf<DesktopTask>()
     var space by mutableIntStateOf(1)
+    var showFps by mutableStateOf(false)
     var showMonitor by mutableStateOf(true)
     var showAssistant by mutableStateOf(true)
     var keepAwake by mutableStateOf(false)

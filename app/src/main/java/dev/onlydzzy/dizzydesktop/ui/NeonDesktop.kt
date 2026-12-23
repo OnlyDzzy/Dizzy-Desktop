@@ -285,7 +285,34 @@ private fun thermalLabel(status: Int?) = when (status) {
 }
 
 @Composable
-internal fun LiveMonitor(modifier:Modifier, expanded: Boolean = false) {
+internal fun FrameOverlay(task: DesktopTask, modifier: Modifier) {
+    Box(modifier.glass(9).padding(vertical = 3.dp)) { FrameLine(task, false) }
+}
+
+@Composable
+private fun FrameLine(task: DesktopTask?, expanded: Boolean) {
+    val meter = task?.session?.takeIf { it.attached }?.frames
+    var stats by remember(meter) { mutableStateOf(meter?.sample(System.nanoTime())) }
+    LaunchedEffect(meter) {
+        if (meter != null) while (isActive) {
+            delay(1000)
+            stats = meter.sample(System.nanoTime())
+        }
+    }
+    val value = stats
+    val backend = if (meter?.gles == true) "GL" else "CPU"
+    val line = if (value == null) "Нет активного окна Linux"
+        else if (value.fps == 0f) "$backend · 0 FPS · покой"
+        else "$backend  %.1f FPS".format(value.fps) + (value.meanMs?.let { " · %.1f мс".format(it) } ?: "")
+    Text(line, Modifier.padding(horizontal = 10.dp), color = ice, fontSize = if (expanded) 16.sp else 11.sp, maxLines = 1)
+    if (expanded && task != null && meter != null) {
+        Text(task.name + " · за 2 с" + (value?.p95Ms?.let { " · P95 %.1f мс".format(it) } ?: ""),
+            Modifier.padding(horizontal = 10.dp), color = lilac, fontSize = 12.sp)
+    }
+}
+
+@Composable
+internal fun LiveMonitor(modifier:Modifier, expanded: Boolean = false, task: DesktopTask? = null, overlay: Boolean = false) {
     val context=LocalContext.current.applicationContext
     var minimized by remember { mutableStateOf(false) }
     var appMode by remember { mutableStateOf(false) }
@@ -355,6 +382,7 @@ internal fun LiveMonitor(modifier:Modifier, expanded: Boolean = false) {
                     }
                 }
                 ResourceMeters(s, appMode, true)
+                FrameLine(task, true)
                 Canvas(Modifier.fillMaxWidth().height(32.dp)) {
                     val peak = history.maxOrNull()?.coerceAtLeast(.02f) ?: 1f
                     history.zipWithNext().forEachIndexed { i,(a,b) ->
@@ -389,7 +417,10 @@ internal fun LiveMonitor(modifier:Modifier, expanded: Boolean = false) {
             Spacer(Modifier.fillMaxWidth().height(1.dp).background(Color(0x66645688)))
             if(!minimized) sample?.let { s ->
                 ResourceMeters(s, appMode, false)
-                if(this@BoxWithConstraints.maxHeight>=158.dp) Canvas(Modifier.padding(horizontal=14.dp,vertical=6.dp).fillMaxWidth().height(19.dp)
+                if (task?.session?.attached == true) {
+                    if (overlay) Spacer(Modifier.height(32.dp)) else FrameLine(task, false)
+                }
+                else if(this@BoxWithConstraints.maxHeight>=158.dp) Canvas(Modifier.padding(horizontal=14.dp,vertical=6.dp).fillMaxWidth().height(19.dp)
                     .border(1.dp,Color(0xff65517b),RoundedCornerShape(4.dp)).padding(3.dp)) {
                     val peak=history.maxOrNull()?.coerceAtLeast(.02f) ?: 1f
                     history.zipWithNext().forEachIndexed { i,(a,b) ->

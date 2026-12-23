@@ -12,6 +12,7 @@ val buildWayland by tasks.registering(Exec::class) {
     val cargo = providers.environmentVariable("DIZZY_CARGO").orElse("cargo")
     val linker = providers.environmentVariable("DIZZY_ANDROID_LINKER")
     inputs.dir(waylandSources.dir("src"))
+    inputs.file(waylandSources.file("build.rs"))
     inputs.files(waylandSources.file("Cargo.toml"), waylandSources.file("Cargo.lock"))
     inputs.property("cargo", cargo)
     inputs.property("linker", linker.orElse(""))
@@ -64,8 +65,8 @@ android {
         applicationId = "dev.onlydzzy.dizzydesktop"
         minSdk = 30
         targetSdk = 36
-        versionCode = 38
-        versionName = "0.1.36"
+        versionCode = 39
+        versionName = "0.1.37"
     }
 
     buildFeatures {

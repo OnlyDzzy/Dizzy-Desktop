@@ -114,7 +114,7 @@ internal class ProfileArchive(private val home: File, private val firefox: File 
                 if (!attr.isDirectory && !attr.isRegularFile) continue
                 val local = file.relativeTo(root).invariantSeparatorsPath
                 if (root == firefox && local.substringBefore('/') !in setOf("phone", "monitor")) continue
-                if (root == firefox && local.substringAfter('/') in setOf("cache2", "startupCache", "shader-cache", "lock", ".parentlock", "parent.lock")) continue
+                if (root == firefox && local.substringAfter('/') in setOf("cache2", "fontconfig-cache", "startupCache", "shader-cache", "lock", ".parentlock", "parent.lock")) continue
                 val path = prefix + local
                 validate(path)
                 require(++entries <= 200_000)

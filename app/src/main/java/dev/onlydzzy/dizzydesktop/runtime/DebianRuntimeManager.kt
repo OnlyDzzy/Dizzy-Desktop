@@ -454,9 +454,12 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             } finally { partial.deleteRecursively() }
         }
         val fonts = File(firefoxDir, "usr/share/fonts").absolutePath
-        File(directory, "fonts.conf").writeText("<fontconfig><dir>$fonts</dir><cachedir>/tmp/dizzy-runtime/fonts</cachedir></fontconfig>")
+        File(profile, "fontconfig-cache").mkdirs()
+        File(directory, "fonts.conf").writeText("<fontconfig><dir>$fonts</dir><cachedir>/tmp/dizzy-runtime/profile/fontconfig-cache</cachedir></fontconfig>")
         File(profile, "user.js").writeText("""
             user_pref("gfx.e10s.font-list.shared", false);
+            user_pref("general.smoothScroll.mouseWheel", false);
+            user_pref("general.smoothScroll.other", false);
             user_pref("browser.aboutwelcome.enabled", false);
             user_pref("browser.startup.homepage_override.mstone", "ignore");
             user_pref("browser.shell.checkDefaultBrowser", false);

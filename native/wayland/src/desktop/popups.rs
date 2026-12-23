@@ -222,7 +222,7 @@ impl Desktop {
                     }
                     let i = 4 * (y * frame.width + x);
                     let j = 4 * (dy as usize * base.width + dx as usize);
-                    let inv = 255 - frame.pixels[i + 3] as u16;
+                    let inv = if frame.alpha { 255 - frame.pixels[i + 3] as u16 } else { 0 };
                     for c in 0..3 {
                         out[j + c] = frame.pixels[i + c]
                             .saturating_add((out[j + c] as u16 * inv / 255) as u8);

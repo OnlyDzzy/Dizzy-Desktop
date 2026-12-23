@@ -37,6 +37,7 @@ internal object WaylandPreview {
         inputs: Channel<BrowserInput>,
         viewport: java.util.concurrent.atomic.AtomicReference<BrowserInput>,
         popupVisible: java.util.concurrent.atomic.AtomicBoolean,
+        frames: FrameMeter,
         onCopy: suspend (String) -> Unit,
         onWindowAction: suspend (Int) -> Unit,
         onPresented: suspend () -> Unit,
@@ -68,7 +69,10 @@ internal object WaylandPreview {
                         }
                         val result = dispatch(handle, kind, x, y)
                         val event = result and 255
-                        if (event <= 1) popupVisible.set(result and 256 != 0)
+                        if (event <= 1) {
+                            popupVisible.set(result and 256 != 0)
+                            frames.gles = result and 512 != 0
+                        }
                         if (event == 5) onCopy(takeText(handle).orEmpty()) else if (event > 1) onWindowAction(event)
                         return event == 1
                     }
@@ -98,10 +102,26 @@ internal object WaylandPreview {
                         true
                     } == true) { "Wayland frame timed out" }
                     onPresented()
+                    var deferred: BrowserInput? = null
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         checkClient()
-                        val input = inputs.tryReceive().getOrNull()
+                        var input = deferred ?: inputs.tryReceive().getOrNull()
+                        deferred = null
+                        // Combine queued touch deltas and hover moves without
+                        // crossing a click, key or change of scroll target.
+                        if (input != null && (input.kind == -5 || input.kind == 0)) {
+                            var latest: BrowserInput = input
+                            for (i in 1..16) {
+                                val next = inputs.tryReceive().getOrNull() ?: break
+                                if (next.kind != input.kind) {
+                                    deferred = next
+                                    break
+                                }
+                                latest = if (next.kind == -5) next.copy(y = latest.y + next.y) else next
+                            }
+                            input = latest
+                        }
                         if (input?.paste != null && !offerText(handle, input.paste)) {
                             onCopy("")
                             continue

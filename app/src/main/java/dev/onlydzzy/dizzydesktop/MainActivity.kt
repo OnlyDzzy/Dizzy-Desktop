@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
                             if (session != null) key(session) {
                                 when (phone) {
                                     PhoneMode.PAD -> ExternalInputPanel(session) { phone = PhoneMode.DESKTOP }
-                                    PhoneMode.STATS -> PhoneStats { phone = PhoneMode.PAD }
+                                    PhoneMode.STATS -> PhoneStats(session) { phone = PhoneMode.PAD }
                                     PhoneMode.DESKTOP -> Unit
                                 }
                             }

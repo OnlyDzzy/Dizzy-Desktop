@@ -121,11 +121,11 @@ internal fun PhoneControls(mode: PhoneMode, remote: Boolean, select: (PhoneMode)
 }
 
 @Composable
-internal fun PhoneStats(back: () -> Unit) {
+internal fun PhoneStats(session: MonitorDesktop, back: () -> Unit) {
     BackHandler(onBack = back)
     Surface(Modifier.fillMaxSize(), color = Color(0xff160f24)) {
         Box(Modifier.safeDrawingPadding().padding(12.dp), contentAlignment = Alignment.Center) {
-            LiveMonitor(Modifier.widthIn(max = 680.dp), expanded = true)
+            LiveMonitor(Modifier.widthIn(max = 680.dp), expanded = true, task = session.activeTask)
         }
     }
 }

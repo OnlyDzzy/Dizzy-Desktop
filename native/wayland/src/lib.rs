@@ -258,14 +258,11 @@ impl Dispatch<wl_surface::WlSurface, SurfaceState> for Compositor {
                     .filter(|s| configured || s.id() != surface.id());
                 if let Some(buffer) = pending.buffer.take().filter(Resource::is_alive) {
                     if let (Some(data), Some(target)) = (buffer.data::<Buffer>(), target) {
-                        match Frame::read(data) {
+                        let popup = state.desktop.popups.iter_mut().find(|p| p.id == target.id());
+                        let reuse = if popup.is_none() { state.base.take().map(|b| b.pixels) } else { None };
+                        match Frame::read(data, reuse.unwrap_or_default()) {
                             Ok(frame) => {
-                                if let Some(p) = state
-                                    .desktop
-                                    .popups
-                                    .iter_mut()
-                                    .find(|p| p.id == target.id())
-                                {
+                                if let Some(p) = popup {
                                     if !p.closed {
                                         p.frame = Some(frame)
                                     }
@@ -325,44 +322,57 @@ unsafe extern "C" {
     fn ANativeWindow_unlockAndPost(window: *mut libc::c_void) -> i32;
 }
 
-struct Window(*mut libc::c_void, (usize, usize));
+type Handle = *mut libc::c_void;
+unsafe extern "C" {
+    fn dizzy_gl_new(window: Handle) -> Handle;
+    fn dizzy_gl_free(renderer: Handle);
+    fn dizzy_gl_draw(renderer: Handle, pixels: *const u8, width: i32, height: i32) -> i32;
+}
+
+struct Window(Handle, (usize, usize), Handle);
 impl Drop for Window {
     fn drop(&mut self) {
-        unsafe { ANativeWindow_release(self.0) };
+        unsafe {
+            dizzy_gl_free(self.2);
+            ANativeWindow_release(self.0);
+        }
     }
 }
 struct Frame {
     width: usize,
     height: usize,
     pixels: Vec<u8>,
+    alpha: bool,
 }
 impl Frame {
-    fn read(buffer: &Buffer) -> io::Result<Self> {
-        let mut frame = vec![0; buffer.width * buffer.height * 4];
-        let packed = buffer.stride == buffer.width * 4;
-        if packed {
+    fn read(buffer: &Buffer, mut frame: Vec<u8>) -> io::Result<Self> {
+        // Keep Wayland BGRA in memory. The shader handles channel order.
+        let row_bytes = buffer.width * 4;
+        frame.resize(row_bytes * buffer.height, 0);
+        if buffer.stride == row_bytes {
             buffer.pool.0.read_exact_at(&mut frame, buffer.offset)?;
-        }
-        for (y, row) in frame.chunks_exact_mut(buffer.width * 4).enumerate() {
-            if !packed {
+        } else {
+            for (y, row) in frame.chunks_exact_mut(row_bytes).enumerate() {
                 buffer.pool.0.read_exact_at(row, buffer.offset + (y * buffer.stride) as u64)?;
-            }
-            for pixel in row.chunks_exact_mut(4) {
-                pixel.swap(0, 2);
-                if !buffer.alpha {
-                    pixel[3] = 255;
-                }
             }
         }
         Ok(Self {
             width: buffer.width,
             height: buffer.height,
             pixels: frame,
+            alpha: buffer.alpha,
         })
     }
 }
 impl Window {
     fn present(&mut self, buffer: &Frame, frame: &[u8], target_width: usize, target_height: usize) -> io::Result<()> {
+        if !self.2.is_null() {
+            if unsafe { dizzy_gl_draw(self.2, frame.as_ptr(), buffer.width as i32, buffer.height as i32) } != 0 {
+                return Ok(());
+            }
+            unsafe { dizzy_gl_free(self.2) };
+            self.2 = std::ptr::null_mut();
+        }
         if self.1 != (target_width, target_height) {
             let geometry = unsafe {
                 ANativeWindow_setBuffersGeometry(self.0, target_width as i32, target_height as i32, 1)
@@ -391,12 +401,14 @@ impl Window {
                 let source = &frame[source_y * buffer.width * 4..(source_y + 1) * buffer.width * 4];
                 let destination = unsafe { std::slice::from_raw_parts_mut(output.bits.cast::<u8>().add(y * stride * 4), width * 4) };
                 if width == buffer.width {
-                    destination.copy_from_slice(source);
+                    for (dst, src) in destination.chunks_exact_mut(4).zip(source.chunks_exact(4)) {
+                        dst.copy_from_slice(&[src[2], src[1], src[0], 255]);
+                    }
                     continue;
                 }
-                for x in 0..width {
-                    let source_x = x * buffer.width / width;
-                    destination[x * 4..x * 4 + 4].copy_from_slice(&source[source_x * 4..source_x * 4 + 4]);
+                for (x, pixel) in destination.chunks_exact_mut(4).enumerate() {
+                    let i = 4 * (x * buffer.width / width);
+                    pixel.copy_from_slice(&[source[i+2], source[i+1], source[i], 255]);
                 }
             }
         }
@@ -463,11 +475,12 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
     surface: JObject,
 ) {
     let c = &mut unsafe { &mut *(handle as *mut Session) }.compositor;
+    c.window = None;
     c.window = if surface.is_null() {
         None
     } else {
         let ptr = unsafe { ANativeWindow_fromSurface(env.get_raw(), surface.as_raw()) };
-        (!ptr.is_null()).then(|| Window(ptr, (0, 0)))
+        (!ptr.is_null()).then(|| Window(ptr, (0, 0), unsafe { dizzy_gl_new(ptr) }))
     };
     c.desktop.repaint = true;
 }
@@ -535,6 +548,9 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
                 session.compositor.started.elapsed().as_millis() as u32,
             );
         }
+        // Release SHM buffers and deliver input before a potentially blocking
+        // EGL swap. The compositor owns a copy of every committed buffer.
+        session.display.flush_clients()?;
         let c = &mut session.compositor;
         if std::mem::take(&mut c.desktop.repaint) {
             if let Some(base) = &c.base {
@@ -549,7 +565,6 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
                 }
             }
         }
-        session.display.flush_clients()?;
         Ok(())
     })();
     if let Err(error) = result {
@@ -568,7 +583,8 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
             .popups
             .iter()
             .any(|p| !p.closed && p.frame.is_some());
-        session.compositor.presented as i32 | ((visible as i32) << 8)
+        let gl = session.compositor.window.as_ref().is_some_and(|w| !w.2.is_null());
+        session.compositor.presented as i32 | ((visible as i32) << 8) | ((gl as i32) << 9)
     }
 }
 

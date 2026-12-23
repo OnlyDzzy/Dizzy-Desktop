@@ -120,7 +120,7 @@ internal fun WaylandPreviewView(
             }
             }
         }.also { view ->
-            view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateViewport(view) }
+            session.frames.reset()
             view.isFocusableInTouchMode = true
             view.contentDescription = context.getString(R.string.wayland_surface)
             fun pointer(event: MotionEvent, click: Boolean) {
@@ -267,13 +267,16 @@ internal fun WaylandPreviewView(
                         context.applicationContext, manager, firefox, desktopArgs)
                 }
 
-                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+                    session.frames.record(System.nanoTime())
+                }
                 override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
                     updateViewport(view)
                 }
                 override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
                     view.removeCallbacks(showMenu)
                     popup?.dismiss()
+                    session.frames.reset()
                     output?.let(session::detach)
                     output = null
                     return true

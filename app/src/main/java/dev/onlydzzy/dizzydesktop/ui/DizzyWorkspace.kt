@@ -101,7 +101,7 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                     }
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                         if (maxHeight >= 145.dp && maxWidth >= 420.dp) {
-                            if (stack.showMonitor) LiveMonitor(Modifier.align(Alignment.BottomStart).widthIn(max = maxWidth * 0.27f).padding(start = 12.dp, bottom = 8.dp))
+                            if (stack.showMonitor) LiveMonitor(Modifier.align(Alignment.BottomStart).widthIn(max = maxWidth * 0.27f).padding(start = 12.dp, bottom = 8.dp), task = stack.active, overlay = stack.showFps)
                             if (stack.showAssistant) AssistantTab({ overview = false; menu = !menu }, Modifier.align(Alignment.CenterEnd))
                         }
                         val w = maxWidth.value
@@ -118,6 +118,11 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                                         { apps = it })
                                 }
                             }
+                        }
+                        val measured = stack.active
+                        if (stack.showFps && measured != null && measured.session.attached) {
+                            FrameOverlay(measured, Modifier.align(Alignment.BottomStart)
+                                .zIndex(9500f).padding(start = 12.dp, bottom = 8.dp))
                         }
                         if (overview) {
                             WorkspacePanel(stack, remote, Modifier.align(Alignment.Center).zIndex(11000f)) {
@@ -192,6 +197,7 @@ private fun DeviceContent(stack: WindowStack, displaySettings: () -> Unit) {
             }
         }
         option("Виджет системы", stack.showMonitor) { stack.showMonitor = it }
+        option("FPS и время кадра поверх окон", stack.showFps) { stack.showFps = it }
         option("Помощница Dizzy", stack.showAssistant) { stack.showAssistant = it }
         option("Русская раскладка Firefox", stack.russian) { stack.russian = it }
         option("Не выключать экран при работе", stack.keepAwake) { stack.keepAwake = it }

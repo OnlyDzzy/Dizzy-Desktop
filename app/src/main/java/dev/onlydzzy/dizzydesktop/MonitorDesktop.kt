@@ -25,6 +25,7 @@ import dev.onlydzzy.dizzydesktop.ui.*
 internal class MonitorDesktop(
     private val host: MainActivity, display: Display, private val stack: WindowStack
 ) : Presentation(host, display) {
+    val activeTask get() = stack.active
     var switch: ((Boolean) -> Unit)? = null
     var editing = false
     private lateinit var root: FrameLayout

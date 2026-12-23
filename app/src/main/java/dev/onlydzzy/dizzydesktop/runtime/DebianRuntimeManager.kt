@@ -10,6 +10,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.net.URI
+import java.net.Inet4Address
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import javax.net.ssl.HttpsURLConnection
@@ -207,6 +208,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     private fun apt(args: List<String>, online: Boolean = true) = packageCommand(listOf(
         "/usr/bin/apt-get","-o","APT::Sandbox::User=root","-o","Acquire::GzipIndexes=false",
         "-o","Acquire::Languages=none","-o","Acquire::EnableSrvRecords=false",
+        "-o","Acquire::ForceIPv4=true",
         "-o","APT::Update::Error-Mode=any","-o","Acquire::Retries=1",
         "-o","Acquire::http::Timeout=30") + args, online)
 
@@ -235,8 +237,12 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         val temp = File(context.cacheDir,"apt-tmp").apply { mkdirs() }
         val hosts = File(temp,"hosts")
         if (online) {
-            val addresses = java.net.InetAddress.getAllByName("deb.debian.org")
-            hosts.writeText("127.0.0.1 localhost\n" + addresses.joinToString("\n") { "${it.hostAddress} deb.debian.org" } + "\n")
+            val names = listOf("deb.debian.org", "security.debian.org")
+            val lines = names.flatMap { name ->
+                java.net.InetAddress.getAllByName(name).filterIsInstance<Inet4Address>()
+                    .map { "${it.hostAddress} $name" }
+            }
+            hosts.writeText("127.0.0.1 localhost\n" + lines.joinToString("\n") + "\n")
         }
         val mounts = mutableListOf("--link2symlink","-b", "${temp.absolutePath}:/tmp")
         if (online) mounts.addAll(listOf("-b","${hosts.absolutePath}:/etc/hosts"))

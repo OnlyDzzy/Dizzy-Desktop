@@ -91,7 +91,11 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                         manager = manager,
                         onPresented = { framePresented = true },
                         onFailure = { message ->
-                            task.clientChrome = false
+                            // Keep the shared application-owned title bar even
+                            // when the Linux client reports a startup error.
+                            // It remains the only reliable place for window
+                            // controls on Android touch screens.
+                            task.clientChrome = task.name == "Firefox ESR" || desktopArgs != null
                             waylandOpen = false
                             error = message ?: defaultError
                         },

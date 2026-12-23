@@ -289,16 +289,13 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     private fun installOptions(name: String): List<String> {
         require(DebianIndex.valid(name) && !name.endsWith("-")) { "Проверьте имя пакета Debian" }
         val options = listOf("install","--no-remove","--no-install-recommends","-y","--")
-        val plan = apt(listOf("--simulate") + options + name, false)
-        val dependencies = plan.lineSequence().filter { it.startsWith("Inst ") }.map { it.split(' ')[1] }.toSet()
-        // GTK needs fonts and a D-Bus session provider. PRoot has no systemd login session.
+        // Keep the real install to one apt transaction. Simulating the full dependency
+        // graph inside PRoot before every install made large desktop packages very slow.
         val extras = buildList {
             if (DesktopBackend.needsX11(name)) addAll(DesktopBackend.support.filterNot { it == name })
-            if ("dbus-user-session" in dependencies && "systemd-sysv" in dependencies && name != "dbus-user-session")
-                add("dbus-x11")
-            if (dependencies.any { it.startsWith("libgtk-") }) add("fonts-dejavu-core")
+            add("dbus-x11")
         }
-        return options + extras + name
+        return options + (extras + name).distinct()
     }
 
     suspend fun previewInstall(name: String) = withContext(Dispatchers.IO) {

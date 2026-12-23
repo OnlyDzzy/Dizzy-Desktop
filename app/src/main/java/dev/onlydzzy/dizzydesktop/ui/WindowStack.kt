@@ -7,7 +7,10 @@ import dev.onlydzzy.dizzydesktop.runtime.ScreenOptions
 internal class DesktopTask(val name: String, val args: List<String>?, val slot: Int, val profileId: String = "phone") {
     val session by lazy { LinuxSession(profileId) }
     var space by mutableIntStateOf(1)
-    var clientChrome by mutableStateOf(name == "Firefox ESR")
+    // Desktop applications own their title bar and window controls. Firefox
+    // already uses this path, and X11 applications need the same behaviour so
+    // Telegram, GIMP and the rest are controlled through their own header.
+    var clientChrome by mutableStateOf(name == "Firefox ESR" || args != null)
     var bounds by mutableStateOf<WindowBounds?>(null)
     var maximized by mutableStateOf(false)
     var minimized by mutableStateOf(false)

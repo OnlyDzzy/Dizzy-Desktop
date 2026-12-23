@@ -253,7 +253,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 
     internal val files = ProfileStorage(userHome)
 
-    fun launchDesktop(directory: File, args: List<String>): Process {
+    fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576): Process {
         val x11 = DesktopBackend.needsX11(args.first())
         val env = mutableListOf("/usr/bin/env", "GSETTINGS_BACKEND=memory", "NO_AT_BRIDGE=1",
             "XDG_RUNTIME_DIR=/tmp", "TMPDIR=/tmp", "WAYLAND_DISPLAY=wayland-0", "LANG=C.UTF-8")
@@ -265,6 +265,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             val script = File(directory, "xsession.sh")
             context.assets.open("xsession.sh").use { input -> script.outputStream().use { input.copyTo(it) } }
             env += "DISPLAY=:" + java.security.SecureRandom().nextInt(50000).plus(1000)
+            env += "XWAYLAND_GEOMETRY=${width.coerceIn(320, 2048)}x${height.coerceIn(180, 1536)}"
             env += listOf("/bin/sh", "/tmp/xsession.sh")
         } else {
             env += listOf("GDK_BACKEND=wayland", "QT_QPA_PLATFORM=wayland")

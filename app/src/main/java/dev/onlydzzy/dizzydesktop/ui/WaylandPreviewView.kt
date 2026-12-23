@@ -123,7 +123,7 @@ internal fun WaylandPreviewView(
                 }
             }
             view.setOnGenericMotionListener { _, event ->
-                if (focused && firefox && event.actionMasked == MotionEvent.ACTION_SCROLL) {
+                if (focused && event.actionMasked == MotionEvent.ACTION_SCROLL) {
                     inputs.trySend(BrowserInput(0, -1f, -event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 32))
                     true
                 } else false
@@ -220,7 +220,7 @@ internal fun WaylandPreviewView(
                         }
                     }
                 }
-                if (firefox && moved && event.actionMasked == MotionEvent.ACTION_MOVE && !event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) {
+                if (moved && event.actionMasked == MotionEvent.ACTION_MOVE && !event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) {
                     inputs.trySend(BrowserInput(0, -1f, (lastY - event.y) * 576 / view.height.coerceAtLeast(1)))
                     lastY = event.y
                 }

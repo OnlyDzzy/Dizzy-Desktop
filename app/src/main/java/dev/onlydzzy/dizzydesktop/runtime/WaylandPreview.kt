@@ -49,7 +49,10 @@ internal object WaylandPreview {
                 check(handle != 0L) { "Wayland unavailable" }
                 var client: Process? = null
                 try {
-                    val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs) else if (firefox) manager.launchFirefox(directory, profileId) else manager.launchWaylandClient(directory)
+                    val size = viewport.get()
+                    val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs,
+                        size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576)
+                    else if (firefox) manager.launchFirefox(directory, profileId) else manager.launchWaylandClient(directory)
                     client = running
                     var attached: Surface? = null
                     var sent: BrowserInput? = null

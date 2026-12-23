@@ -128,3 +128,9 @@ Firefox ESR использует собственную панель вклад�
 Проверка Telegram Desktop на эмуляторе Android 16: пакет `telegram-desktop` версии `5.7.2+ds-2~bpo13+2` найден в trixie-backports, установлен через «Каталог», создал `org.telegram.desktop.desktop`, а окно Telegram открылось через XWayland. В окне отображается приветственный экран Telegram с кнопкой Start Messaging.
 
 Очередь следующей проверки GUI-приложений включает Thunderbird, Chromium, KeePassXC, FileZilla, OBS Studio, Transmission и Evince. Наличие пакета ARM64 в каталоге не считается доказательством полной совместимости. Для каждого приложения нужно проверить установку, `.desktop`-запись, окно, ввод и завершение.
+
+### 0.1.21. Масштаб XWayland и каталог на компактном экране
+
+Для X11-приложений XWayland теперь получает размер фактической области Wayland-окна Dizzy. Это устраняет рассинхронизацию буфера и окна, которая могла давать чёрную область у GIMP и других Qt/GTK-приложений. Жесты вертикальной прокрутки передаются всем Linux-приложениям, включая Telegram Desktop, а не только Firefox.
+
+На очищенном эмуляторе через графический каталог установлен Evince `48.1-3+deb13u1` для ARM64. В процессе установки Debian остановился на post-install `dictionaries-common`, после повторной конфигурации `dpkg --configure -a` Evince получил статус `install ok installed`, а `.desktop`-файлы `org.gnome.Evince.desktop` и `org.gnome.Evince-previewer.desktop` появились в rootfs.

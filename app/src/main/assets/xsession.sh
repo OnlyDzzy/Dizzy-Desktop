@@ -9,7 +9,7 @@ export LIBGL_ALWAYS_SOFTWARE=1 QT_X11_NO_MITSHM=1
 unset SESSION_MANAGER
 touch "$XAUTHORITY"
 xauth -f "$XAUTHORITY" add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-Xwayland "$DISPLAY" -auth "$XAUTHORITY" -nolisten tcp -noreset -geometry 1280x800 -glamor off -extension MIT-SHM &
+Xwayland "$DISPLAY" -auth "$XAUTHORITY" -nolisten tcp -noreset -geometry "${XWAYLAND_GEOMETRY:-1024x576}" -glamor off -extension MIT-SHM &
 server=$!
 cleanup() {
     if [ -n "${wm:-}" ]; then kill "$wm" 2>/dev/null || true; fi

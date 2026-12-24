@@ -389,7 +389,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             val process = commandBuilder(
                 listOf("/tmp/dizzy-runtime/dizzy-game"),
                 listOf("-b", "${directory.absolutePath}:/tmp/dizzy-runtime"),
-                "libdizzyproot.so"
+                "libfoxproot.so"
             ).apply {
                 environment()["XDG_RUNTIME_DIR"] = "/tmp/dizzy-runtime"
                 environment()["WAYLAND_DISPLAY"] = "wayland-0"

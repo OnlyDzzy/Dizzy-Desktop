@@ -44,102 +44,119 @@ internal object WaylandPreview {
     ) =
         withContext(Dispatchers.IO) {
             nativeLibrary.value
-            val directory = sessionDirectory(cacheDir)
-            try {
-                val handle = open(File(directory, "wayland-0").absolutePath)
-                check(handle != 0L) { "Wayland unavailable" }
-                var client: Process? = null
-                var audio: LinuxAudio? = null
+            val browser = firefox && desktopArgs == null
+            suspend fun runSession(allowGpu: Boolean) {
+                val directory = sessionDirectory(cacheDir)
                 try {
-                    if (firefox || desktopArgs != null) audio = manager.startAudio(directory)
-                    val size = viewport.get()
-                    val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs,
-                        size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576)
-                    else if (firefox) manager.launchFirefox(directory, profileId) else manager.launchWaylandClient(directory)
-                    client = running
-                    var attached: Surface? = null
-                    var sent: BrowserInput? = null
-                    suspend fun pump(kind: Int, x: Float, y: Float): Boolean {
-                        synchronized(target) {
-                            val current = target.get()
-                            if (attached !== current) {
-                                output(handle, current)
-                                attached = current
-                            }
-                        }
-                        val result = dispatch(handle, kind, x, y)
-                        val event = result and 255
-                        if (event <= 1) {
-                            popupVisible.set(result and 256 != 0)
-                            frames.gles = result and 512 != 0
-                        }
-                        if (event == 5) onCopy(takeText(handle).orEmpty()) else if (event > 1) onWindowAction(event)
-                        return event == 1
-                    }
-                    suspend fun syncWindow() {
-                        val target = viewport.get() ?: return
-                        if (target != sent) {
-                            pump(target.kind, target.x, target.y)
-                            sent = target
-                        }
-                    }
-                    syncWindow()
-                    suspend fun checkClient() {
-                        syncWindow()
-                        check(running.isAlive) {
-                            val log = File(directory, "client.log").inputStream().use {
-                                val bytes = ByteArray(4096)
-                                bytes.decodeToString(endIndex = it.read(bytes).coerceAtLeast(0)).trim()
-                            }
-                            "Debian Wayland client exited (${running.exitValue()}): $log"
-                        }
-                    }
-                    check(withTimeoutOrNull(if (firefox) 180_000 else 8_000) {
-                        while (!pump(-1, -1f, -1f)) {
-                            checkClient()
-                            currentCoroutineContext().ensureActive()
-                        }
-                        true
-                    } == true) { "Wayland frame timed out" }
-                    onPresented()
-                    var deferred: BrowserInput? = null
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        checkClient()
-                        var input = deferred ?: inputs.tryReceive().getOrNull()
-                        deferred = null
-                        // Combine queued touch deltas and hover moves without
-                        // crossing a click, key or change of scroll target.
-                        if (input != null && (input.kind == -5 || input.kind == 0)) {
-                            var latest: BrowserInput = input
-                            for (i in 1..16) {
-                                val next = inputs.tryReceive().getOrNull() ?: break
-                                if (next.kind != input.kind) {
-                                    deferred = next
-                                    break
+                    val handle = open(File(directory, "wayland-0").absolutePath)
+                    check(handle != 0L) { "Wayland unavailable" }
+                    var client: Process? = null
+                    var audio: LinuxAudio? = null
+                    try {
+                        if (firefox || desktopArgs != null) audio = manager.startAudio(directory)
+                        val size = viewport.get()
+                        val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs,
+                            size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576)
+                        else if (firefox) manager.launchFirefox(directory, profileId, allowGpu) else manager.launchWaylandClient(directory)
+                        client = running
+                        var attached: Surface? = null
+                        var sent: BrowserInput? = null
+                        suspend fun pump(kind: Int, x: Float, y: Float): Boolean {
+                            synchronized(target) {
+                                val current = target.get()
+                                if (attached !== current) {
+                                    output(handle, current)
+                                    attached = current
                                 }
-                                latest = if (next.kind == -5) next.copy(y = latest.y + next.y) else next
                             }
-                            input = latest
+                            val result = dispatch(handle, kind, x, y)
+                            val event = result and 255
+                            if (event <= 1) {
+                                popupVisible.set(result and 256 != 0)
+                                frames.gles = result and 512 != 0
+                            }
+                            if (event == 5) onCopy(takeText(handle).orEmpty()) else if (event > 1) onWindowAction(event)
+                            return event == 1
                         }
-                        if (input?.paste != null && !offerText(handle, input.paste)) {
-                            onCopy("")
-                            continue
+                        suspend fun syncWindow() {
+                            val target = viewport.get() ?: return
+                            if (target != sent) {
+                                pump(target.kind, target.x, target.y)
+                                sent = target
+                            }
                         }
-                        pump(input?.kind ?: -1, input?.x ?: 0f, input?.y ?: 0f)
+                        syncWindow()
+                        suspend fun checkClient() {
+                            syncWindow()
+                            check(running.isAlive) {
+                                val log = File(directory, "client.log").inputStream().use {
+                                    val bytes = ByteArray(4096)
+                                    bytes.decodeToString(endIndex = it.read(bytes).coerceAtLeast(0)).trim()
+                                }
+                                "Debian Wayland client exited (${running.exitValue()}): $log"
+                            }
+                        }
+                        val deadline = when {
+                            browser && manager.startingGpu(profileId) -> 90_000L
+                            firefox -> 180_000L
+                            else -> 8_000L
+                        }
+                        check(withTimeoutOrNull(deadline) {
+                            while (!pump(-1, -1f, -1f)) {
+                                checkClient()
+                                currentCoroutineContext().ensureActive()
+                            }
+                            true
+                        } == true) { "Wayland frame timed out" }
+                        if (browser) manager.firefoxPresented(profileId)
+                        onPresented()
+                        var deferred: BrowserInput? = null
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            checkClient()
+                            var input = deferred ?: inputs.tryReceive().getOrNull()
+                            deferred = null
+                            // Combine queued touch deltas and hover moves without
+                            // crossing a click, key or change of scroll target.
+                            if (input != null && (input.kind == -5 || input.kind == 0)) {
+                                var latest: BrowserInput = input
+                                for (i in 1..16) {
+                                    val next = inputs.tryReceive().getOrNull() ?: break
+                                    if (next.kind != input.kind) {
+                                        deferred = next
+                                        break
+                                    }
+                                    latest = if (next.kind == -5) next.copy(y = latest.y + next.y) else next
+                                }
+                                input = latest
+                            }
+                            if (input?.paste != null && !offerText(handle, input.paste)) {
+                                onCopy("")
+                                continue
+                            }
+                            pump(input?.kind ?: -1, input?.x ?: 0f, input?.y ?: 0f)
+                        }
+                    } finally {
+                        // Closing the display disconnects the Linux client.
+                        close(handle)
+                        audio?.close()
+                        if (firefox) client?.destroy()
+                        if (client != null && !client.waitFor(1, TimeUnit.SECONDS)) {
+                            client.destroyForcibly()
+                            client.waitFor(1, TimeUnit.SECONDS)
+                        }
                     }
                 } finally {
-                    // Closing the display disconnects the Linux client.
-                    close(handle)
-                    audio?.close()
-                    if (firefox) client?.destroy()
-                    if (client != null && !client.waitFor(1, TimeUnit.SECONDS)) {
-                        client.destroyForcibly()
-                        client.waitFor(1, TimeUnit.SECONDS)
-                    }
+                    directory.deleteRecursively()
                 }
-            } finally {
-                directory.deleteRecursively()
+            }
+            try {
+                runSession(true)
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (!browser || !manager.startingGpu(profileId)) throw e
+                manager.disableFailedGpu(profileId)
+                runSession(false)
             }
         }
 

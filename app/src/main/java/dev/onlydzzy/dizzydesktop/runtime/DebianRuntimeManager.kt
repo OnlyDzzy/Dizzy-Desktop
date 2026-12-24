@@ -1,6 +1,7 @@
 package dev.onlydzzy.dizzydesktop.runtime
 
 import android.content.Context
+import dev.onlydzzy.dizzydesktop.BuildConfig
 import kotlinx.coroutines.sync.withLock
 import android.system.Os
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 data class DebianRuntimeStatus(val installed: Boolean, val sizeBytes: Long)
+private val gpuGate = Any()
 private val audioGate = Any()
 private val profileGate = Any()
 private var copyingProfile = false
@@ -143,7 +145,7 @@ class DebianRuntimeManager(private val context: Context) {
         }
     }
 
-    suspend fun remove() = withContext(Dispatchers.IO) { aptLock.withLock { if (rootfs.exists()) rootfs.deleteRecursively(); firefoxDir.deleteRecursively() } }
+    suspend fun remove() = withContext(Dispatchers.IO) { aptLock.withLock { if (rootfs.exists()) rootfs.deleteRecursively(); firefoxDir.deleteRecursively(); gpuDir.deleteRecursively() } }
 
 
     private fun commandBuilder(command: List<String>, bindings: List<String> = emptyList(), binary: String = "libdizzyproot.so", user: Boolean = false): ProcessBuilder {
@@ -401,8 +403,80 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             "libfoxproot.so", user = x11).redirectOutput(File(directory, "client.log")).start()
     }
 
+    private val gpuDir = File(context.filesDir, if (BuildConfig.TEST_LVP) "linux/gpu-test" else "linux/gpu-38")
+    private val graphics = context.getSharedPreferences("graphics", Context.MODE_PRIVATE)
+    private val gpuLib = "/opt/gpu/usr/lib/aarch64-linux-gnu"
+    private val browserLibs = "/opt/dizzy/usr/lib/aarch64-linux-gnu:/opt/dizzy/usr/lib/firefox-esr:/opt/audio/usr/lib/aarch64-linux-gnu:/opt/audio/usr/lib/aarch64-linux-gnu/pulseaudio"
+
+    private fun prepareGpu(directory: File, profileId: String): Boolean = synchronized(gpuGate) {
+        fun report(message: String): Boolean {
+            graphics.edit().putString("status-$profileId", message).apply()
+            android.util.Log.i("DizzyGPU", message)
+            return false
+        }
+        if (!BuildConfig.TEST_LVP) File(context.filesDir, "linux/gpu-test").deleteRecursively()
+        if (!graphics.getBoolean("turnip", BuildConfig.TEST_LVP)) return false
+        if (!BuildConfig.TEST_LVP && !File("/dev/kgsl-3d0").exists()) return report("KGSL недоступен · обычный режим")
+        val key = "start-$profileId"
+        if (graphics.getBoolean(key, false)) {
+            graphics.edit().putBoolean("turnip", false).remove(key).commit()
+            return report("Прошлый запуск не завершён · обычный режим")
+        }
+        try {
+            if (!gpuDir.isDirectory) {
+                val partial = File(gpuDir.parentFile, "gpu.partial")
+                partial.deleteRecursively()
+                try {
+                    context.assets.open("gpu.tgz").use { extractStream(it, partial) }
+                    check(partial.renameTo(gpuDir))
+                } finally { partial.deleteRecursively() }
+            }
+            val log = File(directory, "probe.log")
+            fun probe(software: Boolean): Boolean {
+                val process = firefoxCommand(directory, firefoxDir,
+                    listOf("/opt/gpu/probe", if (software) "software" else "turnip"),
+                    gpu = true, software = software).redirectOutput(log).start()
+                if (!process.waitFor(35, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    error("Тест GPU превысил 35 с")
+                }
+                val output = java.io.RandomAccessFile(log, "r").use { reader ->
+                    val bytes = ByteArray(minOf(4096L, reader.length()).toInt())
+                    reader.seek(reader.length() - bytes.size)
+                    reader.readFully(bytes)
+                    bytes.decodeToString()
+                }
+                android.util.Log.i("DizzyGPU", "exit=${process.exitValue()} $output")
+                if (!gpuProbePassed(process.exitValue(), output, software)) {
+                    return report("Тест Vulkan/EGL · код ${process.exitValue()} · обычный режим")
+                }
+                report(output.lineSequence().firstOrNull { it.startsWith("Vulkan ") }.orEmpty() + " · Zink OK")
+                return true
+            }
+            val hardware = probe(false)
+            val ready = if (BuildConfig.TEST_LVP) probe(true) else hardware
+            if (ready) graphics.edit().putBoolean(key, true).commit()
+            ready
+        } catch (e: Exception) {
+            android.util.Log.w("DizzyGPU", "Probe failed", e)
+            report("Графический модуль недоступен · обычный режим")
+        }
+    }
+
+    internal fun startingGpu(profileId: String) = graphics.getBoolean("start-$profileId", false)
+
+    internal fun disableFailedGpu(profileId: String) {
+        android.util.Log.w("DizzyGPU", "Firefox failed before first frame, restarting without Zink")
+        graphics.edit().remove("start-$profileId").putBoolean("turnip", false)
+            .putString("status-$profileId", "Firefox не вывел кадр · ускорение отключено").commit()
+    }
+
+    internal fun firefoxPresented(profileId: String) {
+        graphics.edit().remove("start-$profileId").apply()
+    }
+
     private val firefoxDir = File(context.filesDir, "linux/firefox")
-    private fun firefoxCommand(directory: File, prefix: File, args: List<String>, profile: File? = null): ProcessBuilder {
+    private fun firefoxCommand(directory: File, prefix: File, args: List<String>, profile: File? = null, gpu: Boolean = false, software: Boolean = false): ProcessBuilder {
         val session = "/tmp/dizzy-runtime"
         val fonts = File(prefix, "usr/share/fonts").absolutePath
         val env = listOf(
@@ -411,9 +485,17 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             "XDG_DATA_DIRS=/opt/dizzy/usr/share", "XKB_CONFIG_ROOT=/opt/dizzy/usr/share/X11/xkb",
             "GDK_BACKEND=wayland", "MOZ_ENABLE_WAYLAND=1", "WAYLAND_DISPLAY=wayland-0",
             "MOZ_CRASHREPORTER_DISABLE=1", "GSETTINGS_BACKEND=memory", "FONTCONFIG_FILE=$session/fonts.conf",
-            "LD_LIBRARY_PATH=/opt/dizzy/usr/lib/aarch64-linux-gnu:/opt/dizzy/usr/lib/firefox-esr:/opt/audio/usr/lib/aarch64-linux-gnu:/opt/audio/usr/lib/aarch64-linux-gnu/pulseaudio",
-        )
+            "LD_LIBRARY_PATH=" + (if (gpu) "$gpuLib:" else "") + browserLibs,
+        ) + if (gpu) {
+            val icd = if (software) "lvp_icd.json" else "freedreno_icd.aarch64.json"
+            listOf("VK_DRIVER_FILES=$gpuLib/$icd", "VK_ICD_FILENAMES=$gpuLib/$icd",
+                "__EGL_VENDOR_LIBRARY_FILENAMES=/opt/gpu/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+                "LIBGL_DRIVERS_PATH=$gpuLib/dri", "MESA_LOADER_DRIVER_OVERRIDE=zink",
+                "GALLIUM_DRIVER=zink", "MESA_SHADER_CACHE_DIR=$session/mesa", "MESA_SHADER_CACHE_MAX_SIZE=32M",
+                "MOZ_WEBRENDER=1") + if (software) listOf("LIBGL_ALWAYS_SOFTWARE=true", "LP_NUM_THREADS=2") else emptyList()
+        } else emptyList()
         return commandBuilder(env + args, listOf(
+            *(if (gpu) arrayOf("-b", "${gpuDir.absolutePath}:/opt/gpu") else emptyArray()),
             "-b", "${prefix.absolutePath}:/opt/dizzy",
             "-b", "${context.filesDir}/linux/audio-1:/opt/audio", "-b", "${directory.absolutePath}:$session",
             "-b", "${directory.absolutePath}/shm:/dev/shm", "-b", fonts,
@@ -422,7 +504,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     }
 
     @Synchronized
-    internal fun launchFirefox(directory: File, profileId: String): Process {
+    internal fun launchFirefox(directory: File, profileId: String, allowGpu: Boolean): Process {
         File(directory, "shm").mkdir()
         ensureProfile()
         File(directory, "profile").mkdir()
@@ -454,10 +536,12 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             } finally { partial.deleteRecursively() }
         }
         val fonts = File(firefoxDir, "usr/share/fonts").absolutePath
+        val useGpu = allowGpu && prepareGpu(directory, profileId)
         File(profile, "fontconfig-cache").mkdirs()
         File(directory, "fonts.conf").writeText("<fontconfig><dir>$fonts</dir><cachedir>/tmp/dizzy-runtime/profile/fontconfig-cache</cachedir></fontconfig>")
         File(profile, "user.js").writeText("""
             user_pref("gfx.e10s.font-list.shared", false);
+            user_pref("gfx.webrender.all", $useGpu);
             user_pref("general.smoothScroll.mouseWheel", false);
             user_pref("general.smoothScroll.other", false);
             user_pref("browser.aboutwelcome.enabled", false);
@@ -479,7 +563,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         return firefoxCommand(directory, firefoxDir, listOf(
             "/opt/dizzy/usr/lib/firefox-esr/firefox-esr", "--no-remote", "--profile",
             "/tmp/dizzy-runtime/profile",
-        ), profile).redirectOutput(File(directory, "client.log")).start()
+        ), profile, gpu = useGpu, software = BuildConfig.TEST_LVP).redirectOutput(File(directory, "client.log")).start()
     }
 
     internal fun launchWaylandClient(directory: File): Process {

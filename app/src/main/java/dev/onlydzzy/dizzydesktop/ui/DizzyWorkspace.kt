@@ -198,6 +198,24 @@ private fun DeviceContent(stack: WindowStack, displaySettings: () -> Unit) {
         }
         option("Виджет системы", stack.showMonitor) { stack.showMonitor = it }
         option("FPS и время кадра поверх окон", stack.showFps) { stack.showFps = it }
+        val graphics = remember { context.getSharedPreferences("graphics", android.content.Context.MODE_PRIVATE) }
+        val statusKey = "status-${stack.profileId}"
+        var turnip by remember { mutableStateOf(graphics.getBoolean("turnip", BuildConfig.TEST_LVP)) }
+        var result by remember(statusKey) { mutableStateOf(graphics.getString(statusKey, "нет данных")) }
+        DisposableEffect(graphics, statusKey) {
+            val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+                if (key == "turnip") turnip = prefs.getBoolean("turnip", BuildConfig.TEST_LVP)
+                if (key == statusKey) result = prefs.getString(statusKey, "нет данных")
+            }
+            graphics.registerOnSharedPreferenceChangeListener(listener)
+            onDispose { graphics.unregisterOnSharedPreferenceChangeListener(listener) }
+        }
+        option("Firefox · экспериментальный Turnip для Adreno 8xx", turnip) {
+            turnip = it
+            graphics.edit().putBoolean("turnip", it).apply()
+        }
+        Text("Последний тест · $result" +
+            "\nИзменения вступят в силу при следующем запуске Firefox. Для проверки WebRender откройте about:support.")
         option("Помощница Dizzy", stack.showAssistant) { stack.showAssistant = it }
         option("Русская раскладка Firefox", stack.russian) { stack.russian = it }
         option("Не выключать экран при работе", stack.keepAwake) { stack.keepAwake = it }

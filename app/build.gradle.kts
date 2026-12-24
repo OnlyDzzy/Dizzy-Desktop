@@ -65,8 +65,9 @@ android {
         applicationId = "dev.onlydzzy.dizzydesktop"
         minSdk = 30
         targetSdk = 36
-        versionCode = 39
-        versionName = "0.1.37"
+        versionCode = 40
+        versionName = "0.1.38"
+        buildConfigField("boolean", "TEST_LVP", providers.gradleProperty("dizzyTestLvp").isPresent.toString())
     }
 
     buildFeatures {
@@ -141,3 +142,17 @@ val packageAudio by tasks.registering(Exec::class) {
     commandLine("python3", source.resolve("package.py"), rootProject.file(".tooling/fox/deb"), archive)
 }
 tasks.named("preBuild") { dependsOn(packageFirefox, packageAudio) }
+
+val packageGpu by tasks.registering(Exec::class) {
+    val source = rootProject.file("native/firefox")
+    val linker = providers.environmentVariable("DIZZY_ANDROID_LINKER")
+    val testLvp = providers.gradleProperty("dizzyTestLvp").isPresent
+    inputs.property("linker", linker)
+    inputs.property("testLvp", testLvp)
+    inputs.files(source.resolve("gpu.py"), source.resolve("gpu.lock"), source.resolve("gpu-probe.c"))
+    val archive = firefoxAssets.get().file("gpu.tgz").asFile
+    outputs.file(archive)
+    commandLine("python3", source.resolve("gpu.py"), rootProject.file(".tooling/fox/deb"), archive)
+    if (testLvp) args("--test-lvp")
+}
+tasks.named("preBuild") { dependsOn(packageGpu) }

@@ -463,6 +463,42 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         }
     }
 
+    internal fun graphicsStatus(profileId: String) = graphics.getString("status-$profileId", "нет данных") ?: "нет данных"
+
+    internal suspend fun runGraphicsBenchmark(profileId: String): String = withContext(Dispatchers.IO) {
+        synchronized(gpuGate) {
+            if (!BuildConfig.TEST_LVP && !File("/dev/kgsl-3d0").exists()) {
+                return@withContext "Turnip недоступен: Android не предоставил /dev/kgsl-3d0"
+            }
+            runCatching {
+                if (!gpuDir.isDirectory) {
+                    val partial = File(gpuDir.parentFile, "gpu.partial")
+                    partial.deleteRecursively()
+                    context.assets.open("gpu.tgz").use { extractStream(it, partial) }
+                    check(partial.renameTo(gpuDir))
+                }
+                val directory = sessionDirectoryForGpu()
+                try {
+                    val log = File(directory, "benchmark.log")
+                    val process = firefoxCommand(directory, firefoxDir,
+                        listOf("/opt/gpu/probe", "benchmark"), gpu = true)
+                        .redirectOutput(log).start()
+                    check(process.waitFor(45, TimeUnit.SECONDS)) { "Графический тест превысил 45 с" }
+                    val output = log.readText()
+                    val result = parseGpuBenchmark(process.exitValue(), output)
+                    val text = if (result.passed) "${result.fps} FPS · ${result.frameMs} мс/кадр" else result.text
+                    graphics.edit().putString("benchmark-$profileId", text).apply()
+                    text
+                } finally { directory.deleteRecursively() }
+            }.getOrElse { "Ошибка графического теста: ${it.message ?: "неизвестная ошибка"}" }
+        }
+    }
+
+    private fun sessionDirectoryForGpu(): File = File.createTempFile("gpu-bench-", "", context.cacheDir).apply {
+        delete()
+        mkdirs()
+    }
+
     internal fun startingGpu(profileId: String) = graphics.getBoolean("start-$profileId", false)
 
     internal fun disableFailedGpu(profileId: String) {

@@ -29,6 +29,7 @@ import dev.onlydzzy.dizzydesktop.device.DeviceSnapshot
 import dev.onlydzzy.dizzydesktop.device.readDeviceSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun DizzyWorkspace(stack: WindowStack = remember { WindowStack() }, remote: Boolean = false, register: (((Boolean) -> Unit)?) -> Unit) {
@@ -111,7 +112,7 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                                 val active = stack.active === task && !menu && !overview
                                 DesktopFrame(task, stack, w, h, active, { menu = false; stack.raise(task) }) {
                                     if (task.name == "Устройство") {
-                                        DeviceContent(stack) { overview = true }
+                                        DeviceContent(stack, manager) { overview = true }
                                     } else RuntimeWindow(Modifier.fillMaxSize(), task.name, task.args, stack.russian,
                                         { stack.russian = !stack.russian }, active, manager, ::launchItem,
                                         stack.tasks.size == 1 && stack.peer?.tasks.isNullOrEmpty(), task, stack,
@@ -165,7 +166,7 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
 }
 
 @Composable
-private fun DeviceContent(stack: WindowStack, displaySettings: () -> Unit) {
+private fun DeviceContent(stack: WindowStack, manager: DebianRuntimeManager, displaySettings: () -> Unit) {
     val context = LocalContext.current.applicationContext
     var snapshot by remember { mutableStateOf<DeviceSnapshot?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -216,6 +217,12 @@ private fun DeviceContent(stack: WindowStack, displaySettings: () -> Unit) {
         }
         Text("Последний тест · $result" +
             "\nИзменения вступят в силу при следующем запуске Firefox. Для проверки WebRender откройте about:support.")
+        var benchmark by remember { mutableStateOf(graphics.getString("benchmark-${stack.profileId}", "ещё не запускался")) }
+        val benchmarkScope = rememberCoroutineScope()
+        OutlinedButton(onClick = {
+            benchmarkScope.launch { benchmark = manager.runGraphicsBenchmark(stack.profileId) }
+        }) { Text("Запустить тест Vulkan") }
+        Text("Бенчмарк · $benchmark", color = Color.White)
         option("Помощница Dizzy", stack.showAssistant) { stack.showAssistant = it }
         option("Русская раскладка Firefox", stack.russian) { stack.russian = it }
         option("Не выключать экран при работе", stack.keepAwake) { stack.keepAwake = it }

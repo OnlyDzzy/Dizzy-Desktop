@@ -5,12 +5,19 @@
 #include <stdio.h>
 #include <string.h>
 #include <dlfcn.h>
+#include <time.h>
 
 __asm__(".global _start\n_start:\n"
         "mov x5,x0\nldr x1,[sp]\nadd x2,sp,#8\nmov x6,sp\n"
         "adr x0,main\nmov x3,xzr\nmov x4,xzr\nbl __libc_start_main\nbrk #0\n");
 
-static int probe(int software) {
+static double seconds(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+static int probe(int software, int benchmark) {
     void *icd = dlopen(software ? "libvulkan_lvp.so" : "libvulkan_freedreno.so", RTLD_NOW);
     if (!icd) { puts(dlerror()); return 10; }
     puts("ICD loaded");
@@ -49,6 +56,19 @@ static int probe(int software) {
     glReadPixels(0,0,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
     if (glGetError()!=GL_NO_ERROR || rgba[0]!=255 || rgba[1]!=0 || rgba[2]!=255) return 19;
     puts("ZINK_OK");
+    if (benchmark) {
+        const int frames = 120;
+        double begin = seconds();
+        for (int i = 0; i < frames; i++) {
+            glClearColor((i & 31) / 31.0f, 0.15f, 0.8f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glFinish();
+        }
+        double elapsed = seconds() - begin;
+        printf("BENCHMARK %d frames %.3f seconds %.1f FPS %.2f ms/frame\n",
+            frames, elapsed, frames / elapsed, elapsed * 1000.0 / frames);
+        if (glGetError() != GL_NO_ERROR || elapsed <= 0.0) return 20;
+    }
     eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
     eglDestroySurface(display,surface);
     eglDestroyContext(display,ctx);
@@ -56,7 +76,9 @@ static int probe(int software) {
     return 0;
 }
 int main(int argc, char **argv) {
-    int code=probe(argc==2 && !strcmp(argv[1],"software"));
+    int software = argc > 1 && !strcmp(argv[1], "software");
+    int benchmark = argc > 1 && !strcmp(argv[1], "benchmark");
+    int code=probe(software, benchmark);
     printf("probe=%d\n",code);
     return code;
 }

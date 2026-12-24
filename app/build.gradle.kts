@@ -36,10 +36,24 @@ val buildWayland by tasks.registering(Exec::class) {
     }
 }
 
+val buildGame by tasks.registering(Exec::class) {
+    val cargo = providers.environmentVariable("DIZZY_CARGO").orElse("cargo")
+    val manifest = waylandSources.file("Cargo.toml")
+    inputs.files(manifest, waylandSources.file("Cargo.lock"), waylandSources.file("src/bin/dizzy-game.rs"))
+    outputs.file(waylandAssets.map { it.file("dizzy-game") })
+    doFirst {
+        environment("CARGO_TARGET_DIR", waylandBuild.get().dir("cargo").asFile.absolutePath)
+        environment("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", "-Clinker=rust-lld -Clinker-flavor=ld.lld")
+        executable = cargo.get()
+        args("build", "--bin", "dizzy-game", "--release", "--locked", "--target", "aarch64-unknown-linux-musl", "--manifest-path", manifest.asFile.absolutePath)
+    }
+    doLast { copy { from(waylandBuild.get().file("cargo/aarch64-unknown-linux-musl/release/dizzy-game")); into(waylandAssets.get()) } }
+}
+
 val buildWaylandClient by tasks.registering(Exec::class) {
     val cargo = providers.environmentVariable("DIZZY_CARGO").orElse("cargo")
     val manifest = waylandSources.file("Cargo.toml")
-    inputs.files(manifest, waylandSources.file("Cargo.lock"), waylandSources.file("src/bin/dizzy-window.rs"))
+    inputs.files(manifest, waylandSources.file("Cargo.lock"), waylandSources.file("src/bin/dizzy-window.rs"), waylandSources.file("src/bin/dizzy-game.rs"))
     inputs.property("cargo", cargo)
     outputs.file(waylandAssets.map { it.file("dizzy-window") })
     doFirst {
@@ -65,8 +79,8 @@ android {
         applicationId = "dev.onlydzzy.dizzydesktop"
         minSdk = 30
         targetSdk = 36
-        versionCode = 41
-        versionName = "0.1.39"
+        versionCode = 42
+        versionName = "0.1.40"
         buildConfigField("boolean", "TEST_LVP", providers.gradleProperty("dizzyTestLvp").isPresent.toString())
     }
 
@@ -112,7 +126,7 @@ val buildBrowser by tasks.registering(Exec::class) {
     commandLine("bash", script.asFile.absolutePath, browserAssets.get().dir("browser").asFile.absolutePath)
 }
 android.sourceSets.getByName("main").assets.srcDir(browserAssets)
-tasks.named("preBuild") { dependsOn(buildWayland, buildWaylandClient, buildBrowser) }
+tasks.named("preBuild") { dependsOn(buildWayland, buildWaylandClient, buildGame, buildBrowser) }
 
 kotlin { jvmToolchain(17) }
 

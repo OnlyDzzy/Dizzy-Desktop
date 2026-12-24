@@ -194,3 +194,9 @@ Dizzy читает буферы Wayland из общей памяти и пере
 При отсутствии `/dev/kgsl-3d0` показывается явный статус «Turnip недоступен». Такой результат не считается аппаратным ускорением. На Xiaomi 15 тест должен запускаться после включения экспериментального Turnip и успешной проверки Firefox.
 
 Следующий шаг игрового прототипа — проверка ARM64 Linux-игры через тот же графический runtime, затем отдельное исследование FEX, Box64 и Wine.
+
+## ARM64 Linux game runtime
+
+Version 0.1.40 adds a GUI entry named `Запустить ARM64 игру`. It bundles the native AArch64 Wayland test game `Dizzy GPU Test Game`, launches it through the embedded PRoot runtime, and renders an animated shared-memory surface. The game is a runtime validation client for the graphics pipeline, not a commercial game or a Wine/FEX compatibility layer.
+
+The emulator validation covered the signed APK, menu entry, Debian profile, embedded AArch64 ELF and Wayland window creation. The standard emulator does not expose an Adreno KGSL device, so Turnip hardware acceleration and real game GPU performance remain unverified there.

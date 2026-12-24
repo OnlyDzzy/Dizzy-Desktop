@@ -96,7 +96,12 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                 Box(Modifier.fillMaxSize()) {
                     fun launchItem(name: String) {
                         val target = if (name != "Устройство" && !manager.installed()) "Debian" else name
-                        stack.open(target, if (target == "Firefox ESR") null else apps[target])
+                        val args = when (target) {
+                            "Firefox ESR" -> null
+                            "Dizzy GPU Test Game" -> listOf("__dizzy_game__")
+                            else -> apps[target]
+                        }
+                        stack.open(target, args)
                         menu = false
                         search = ""
                     }

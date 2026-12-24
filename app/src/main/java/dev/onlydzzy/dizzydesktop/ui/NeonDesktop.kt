@@ -148,10 +148,10 @@ internal fun NeonDock(active: String, running: List<String>, space: Int, overvie
 internal fun CommandPanel(query:String, edit:(String)->Unit, apps:Set<String>, launch:(String)->Unit,
                           close:()->Unit, modifier:Modifier) {
     var catalog by remember { mutableStateOf(false) }
-    val commands = listOf("Открыть терминал","Открыть файлы","Настройки системы","Запустить приложение")
-    val targets = listOf("Terminal","Files","Устройство","Debian")
-    val icons = listOf(0,1,4,5)
-    val names = (listOf("Firefox ESR","Links","Debian") + apps.sorted()).distinct()
+    val commands = listOf("Открыть терминал","Открыть файлы","Настройки системы","Запустить приложение","Запустить ARM64 игру")
+    val targets = listOf("Terminal","Files","Устройство","Debian","Dizzy GPU Test Game")
+    val icons = listOf(0,1,4,5,7)
+    val names = (listOf("Firefox ESR", "Dizzy GPU Test Game", "Links", "Debian") + apps.sorted()).distinct()
     BoxWithConstraints(modifier.fillMaxWidth(.44f).heightIn(max=258.dp).glass(18)) {
         val compact = maxHeight < 246.dp
         Column {

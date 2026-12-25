@@ -22,6 +22,7 @@ internal object WaylandPreview {
 
     @Synchronized
     private fun sessionDirectory(cacheDir: File): File {
+        cacheDir.mkdirs()
         if (!cleaned) {
             cacheDir.listFiles()?.filter { it.name.matches(clearStaleSessions.value) && !Files.isSymbolicLink(it.toPath()) }
                 ?.forEach { it.deleteRecursively() }

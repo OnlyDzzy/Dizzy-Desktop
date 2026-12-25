@@ -98,6 +98,8 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                             task.clientChrome = false
                             waylandOpen = false
                             error = message ?: defaultError
+                            task.session.close()
+                            stack.close(task)
                         },
                     )
                     if (!framePresented) {

@@ -393,7 +393,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             ).apply {
                 environment()["XDG_RUNTIME_DIR"] = "/tmp/dizzy-runtime"
                 environment()["WAYLAND_DISPLAY"] = "wayland-0"
-            }.redirectOutput(File(userHome, "dizzy-game-client.log")).start()
+            }.redirectOutput(File(directory, "client.log")).start()
         }
         val x11 = DesktopBackend.needsX11(args.first())
         val env = mutableListOf("/usr/bin/env", "GSETTINGS_BACKEND=memory", "NO_AT_BRIDGE=1",

@@ -89,10 +89,11 @@ internal object WaylandPreview {
                         suspend fun checkClient() {
                             syncWindow()
                             check(running.isAlive) {
-                                val log = File(directory, "client.log").inputStream().use {
+                                val logFile = File(directory, "client.log")
+                                val log = if (logFile.isFile) logFile.inputStream().use {
                                     val bytes = ByteArray(4096)
                                     bytes.decodeToString(endIndex = it.read(bytes).coerceAtLeast(0)).trim()
-                                }
+                                } else "клиент не создал журнал запуска"
                                 "Debian Wayland client exited (${running.exitValue()}): $log"
                             }
                         }

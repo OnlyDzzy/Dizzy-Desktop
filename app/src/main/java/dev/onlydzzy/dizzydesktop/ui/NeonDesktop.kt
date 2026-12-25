@@ -18,7 +18,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
@@ -143,17 +142,6 @@ internal fun NeonDock(active: String, running: List<String>, space: Int, overvie
             var menu by remember(name) { mutableStateOf(false) }
             Box(Modifier.height(54.dp).widthIn(max=150.dp)
                 .combinedClickable(onClick = { launch(name) }, onLongClick = { menu = true })
-                .pointerInput(name) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            if (event.buttons.isSecondaryPressed) {
-                                menu = true
-                                event.changes.forEach { it.consume() }
-                            }
-                        }
-                    }
-                }
                 .padding(horizontal=10.dp),
                 contentAlignment=Alignment.Center) {
                 Text(name,color=if(name==active) ice else pink,maxLines=1)

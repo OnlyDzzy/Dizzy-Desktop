@@ -149,13 +149,6 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                             Modifier
                                 .align(Alignment.BottomCenter)
                                 .offset { androidx.compose.ui.unit.IntOffset(dockX.toInt(), dockY.toInt()) }
-                                .pointerInput(Unit) {
-                                    detectDragGestures { change, delta ->
-                                        change.consume()
-                                        dockX += delta.x
-                                        dockY += delta.y
-                                    }
-                                }
                                 .padding(bottom = 8.dp),
                             { name -> stack.tasks.find { it.name == name }?.let(stack::close) },
                             ) {

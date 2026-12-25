@@ -7,6 +7,9 @@ import android.os.PowerManager
 import android.os.Process
 import java.io.File
 import androidx.compose.foundation.*
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,6 +18,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
@@ -107,7 +111,7 @@ internal fun Glyph(id: Int, tint: Color, side: Dp) {
 }
 
 @Composable
-internal fun NeonDock(active: String, running: List<String>, space: Int, overview: Boolean, collapsed: Boolean, manage: () -> Unit, restore: () -> Unit, modifier: Modifier, launch: (String)->Unit) {
+internal fun NeonDock(active: String, running: List<String>, space: Int, overview: Boolean, collapsed: Boolean, manage: () -> Unit, restore: () -> Unit, modifier: Modifier, launch: (String)->Unit, close: (String)->Unit) {
     if (collapsed) {
         Box(modifier.glass(18).size(74.dp), contentAlignment = Alignment.Center
         ) {
@@ -136,9 +140,26 @@ internal fun NeonDock(active: String, running: List<String>, space: Int, overvie
             }
         }
         running.filterNot { it in names }.forEach { name ->
-            Box(Modifier.height(54.dp).widthIn(max=120.dp).clickable { launch(name) }.padding(horizontal=10.dp),
+            var menu by remember(name) { mutableStateOf(false) }
+            Box(Modifier.height(54.dp).widthIn(max=150.dp)
+                .combinedClickable(onClick = { launch(name) }, onLongClick = { menu = true })
+                .pointerInput(name) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.buttons.isSecondaryPressed) {
+                                menu = true
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+                }
+                .padding(horizontal=10.dp),
                 contentAlignment=Alignment.Center) {
                 Text(name,color=if(name==active) ice else pink,maxLines=1)
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Закрыть приложение") }, onClick = { menu = false; close(name) })
+                }
             }
         }
     }

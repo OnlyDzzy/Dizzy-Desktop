@@ -382,11 +382,11 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     }.onFailure { android.util.Log.w("DizzyAudio", "PulseAudio unavailable", it) }.getOrNull()
 
     fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576): Process {
-        if (args.firstOrNull() == "__dizzy_game__") {
+        if (args == DesktopBackend.gameArgs) {
             val client = File(directory, "dizzy-game")
-            context.assets.open("dizzy-game").use { input -> client.outputStream().use { input.copyTo(it) } }
+            context.assets.open(client.name).use { input -> client.outputStream().use { input.copyTo(it) } }
             check(client.setExecutable(true, true)) { "Cannot prepare ARM64 game" }
-            val process = commandBuilder(
+            return commandBuilder(
                 listOf("/tmp/dizzy-runtime/dizzy-game"),
                 listOf("-b", "${directory.absolutePath}:/tmp/dizzy-runtime"),
                 "libfoxproot.so"
@@ -394,8 +394,6 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                 environment()["XDG_RUNTIME_DIR"] = "/tmp/dizzy-runtime"
                 environment()["WAYLAND_DISPLAY"] = "wayland-0"
             }.redirectOutput(File(userHome, "dizzy-game-client.log")).start()
-            android.util.Log.i("DizzyGame", "started alive=${process.isAlive} path=${client.absolutePath}")
-            process
         }
         val x11 = DesktopBackend.needsX11(args.first())
         val env = mutableListOf("/usr/bin/env", "GSETTINGS_BACKEND=memory", "NO_AT_BRIDGE=1",

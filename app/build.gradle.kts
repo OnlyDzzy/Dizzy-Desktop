@@ -53,7 +53,7 @@ val buildGame by tasks.registering(Exec::class) {
 val buildWaylandClient by tasks.registering(Exec::class) {
     val cargo = providers.environmentVariable("DIZZY_CARGO").orElse("cargo")
     val manifest = waylandSources.file("Cargo.toml")
-    inputs.files(manifest, waylandSources.file("Cargo.lock"), waylandSources.file("src/bin/dizzy-window.rs"), waylandSources.file("src/bin/dizzy-game.rs"))
+    inputs.files(manifest, waylandSources.file("Cargo.lock"), waylandSources.file("src/bin/dizzy-window.rs"))
     inputs.property("cargo", cargo)
     outputs.file(waylandAssets.map { it.file("dizzy-window") })
     doFirst {
@@ -79,8 +79,8 @@ android {
         applicationId = "dev.onlydzzy.dizzydesktop"
         minSdk = 30
         targetSdk = 36
-        versionCode = 42
-        versionName = "0.1.40"
+        versionCode = 43
+        versionName = "0.1.41"
         buildConfigField("boolean", "TEST_LVP", providers.gradleProperty("dizzyTestLvp").isPresent.toString())
     }
 

@@ -1,6 +1,7 @@
 package dev.onlydzzy.dizzydesktop.runtime
 
 internal object DesktopBackend {
+    val gameArgs = listOf("/tmp/dizzy-game")
     val support = listOf("xwayland", "xauth", "x11-utils", "matchbox-window-manager", "fonts-dejavu-core")
     fun needsX11(name: String): Boolean {
         val binary = name.substringAfterLast('/')

@@ -67,7 +67,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var keyboard by remember { mutableStateOf<(Boolean) -> Unit>({}) }
     Surface(modifier, color = Color(0xff160f24)) {
         Column(Modifier.fillMaxSize()) {
-            if (waylandOpen && initial != "Firefox ESR") {
+            if (waylandOpen && initial != "Firefox ESR" && desktopArgs != dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.gameArgs) {
                 Row(Modifier.fillMaxWidth().height(32.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     if (desktopArgs == null) TextButton(enabled = framePresented, onClick = { keyboard(true) }, contentPadding = PaddingValues(0.dp)) { Text("URL") }
                     if (firefox) TextButton(onClick = toggleLayout, contentPadding = PaddingValues(0.dp)) { Text(if (russian) "RU" else "EN") }
@@ -95,7 +95,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                             // when the Linux client reports a startup error.
                             // It remains the only reliable place for window
                             // controls on Android touch screens.
-                            task.clientChrome = task.name == "Firefox ESR" || desktopArgs != null
+                            task.clientChrome = false
                             waylandOpen = false
                             error = message ?: defaultError
                         },

@@ -98,7 +98,7 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                         val target = if (name != "Устройство" && !manager.installed()) "Debian" else name
                         val args = when (target) {
                             "Firefox ESR" -> null
-                            "Dizzy GPU Test Game" -> listOf("__dizzy_game__")
+                            "Dizzy GPU Test Game" -> dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.gameArgs
                             else -> apps[target]
                         }
                         stack.open(target, args)
@@ -156,7 +156,9 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                                         dockY += delta.y
                                     }
                                 }
-                                .padding(bottom = 8.dp)) {
+                                .padding(bottom = 8.dp),
+                            { name -> stack.tasks.find { it.name == name }?.let(stack::close) },
+                            ) {
                             overview = false
                             if (it == "Команды") {
                                 menu = !menu

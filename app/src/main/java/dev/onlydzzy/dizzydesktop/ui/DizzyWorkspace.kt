@@ -235,6 +235,23 @@ private fun DeviceContent(stack: WindowStack, manager: DebianRuntimeManager, dis
             benchmarkScope.launch { benchmark = manager.runGraphicsBenchmark(stack.profileId) }
         }) { Text("Запустить тест Vulkan") }
         Text("Бенчмарк · $benchmark", color = Color.White)
+        var testingFex by remember { mutableStateOf(false) }
+        var fexStatus by rememberSaveable { mutableStateOf("Первая проверка скачает FEX (3,4 МБ).") }
+        OutlinedButton(enabled = !testingFex, onClick = {
+            testingFex = true
+            benchmarkScope.launch {
+                try {
+                    fexStatus = manager.testFex()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    fexStatus = "Ошибка проверки FEX · ${error.message.orEmpty().take(300)}"
+                } finally {
+                    testingFex = false
+                }
+            }
+        }) { Text("Проверить x86-64 через FEX") }
+        Text(if (testingFex) "Подготовка FEX и запуск программы…" else fexStatus)
         option("Помощница Dizzy", stack.showAssistant) { stack.showAssistant = it }
         option("Русская раскладка Firefox", stack.russian) { stack.russian = it }
         option("Не выключать экран при работе", stack.keepAwake) { stack.keepAwake = it }

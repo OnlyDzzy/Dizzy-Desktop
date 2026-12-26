@@ -170,3 +170,18 @@ val packageGpu by tasks.registering(Exec::class) {
     if (testLvp) args("--test-lvp")
 }
 tasks.named("preBuild") { dependsOn(packageGpu) }
+
+val buildX86Probe by tasks.registering(Exec::class) {
+    val source = rootProject.file("native/gaming/probe.S")
+    val output = waylandAssets.get().file("dizzy-x86-probe").asFile
+    val linker = providers.environmentVariable("DIZZY_ANDROID_LINKER")
+    inputs.file(source)
+    inputs.property("linker", linker)
+    outputs.file(output)
+    doFirst {
+        output.parentFile.mkdirs()
+        commandLine(File(linker.get()).resolveSibling("clang"), "--target=x86_64-linux-gnu",
+            "-nostdlib", "-static", "-fuse-ld=lld", source, "-o", output)
+    }
+}
+tasks.named("preBuild") { dependsOn(buildX86Probe) }

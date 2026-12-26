@@ -173,6 +173,15 @@ class DebianRuntimeManager(private val context: Context) {
         }.redirectErrorStream(true)
     }
 
+    internal suspend fun testFex() = withContext(Dispatchers.IO) {
+        aptLock.withLock {
+            check(installed()) { "Сначала установите Debian через док" }
+            probeFex(context) { directory, args ->
+                commandBuilder(args, listOf("-b", "${directory.absolutePath}:/tmp"), "libfoxproot.so")
+            }
+        }
+    }
+
     fun installed() = File(rootfs, ".dizzy-debian-installed").isFile
 
     fun desktopApplications(): List<DebianApp> {

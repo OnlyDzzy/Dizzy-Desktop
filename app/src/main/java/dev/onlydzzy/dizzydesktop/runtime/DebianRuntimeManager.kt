@@ -386,16 +386,6 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             val client = File(directory, "dizzy-game")
             context.assets.open(client.name).use { input -> client.outputStream().use { input.copyTo(it) } }
             check(client.setExecutable(true, true)) { "Cannot prepare ARM64 game" }
-            File(rootfs, "tmp/dizzy-runtime").mkdirs()
-            return commandBuilder(
-                listOf("/tmp/dizzy-runtime/dizzy-game"),
-                listOf("-b", "${directory.absolutePath}:/tmp/dizzy-runtime"),
-                "libfoxproot.so"
-            ).apply {
-                environment()["XDG_RUNTIME_DIR"] = "/tmp/dizzy-runtime"
-                environment()["WAYLAND_DISPLAY"] = "wayland-0"
-                environment()["TMPDIR"] = "/tmp/dizzy-runtime"
-            }.redirectOutput(File(directory, "client.log")).start()
         }
         val x11 = DesktopBackend.needsX11(args.first())
         val env = mutableListOf("/usr/bin/env", "GSETTINGS_BACKEND=memory", "NO_AT_BRIDGE=1",

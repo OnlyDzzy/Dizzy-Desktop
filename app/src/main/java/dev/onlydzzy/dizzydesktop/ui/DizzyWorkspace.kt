@@ -140,23 +140,35 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                         }
                     }
                     if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
-                        NeonDock(if (menu) "Команды" else stack.active?.name.orEmpty(), stack.current.map { it.name }, stack.space, overview,
-                            stack.active?.maximized == true, {
-                                menu = false
-                                overview = !overview
-                            },
-                            { stack.active?.maximized = false },
-                            Modifier
-                                .align(Alignment.BottomCenter)
+                        val collapsed = stack.active?.maximized == true
+                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val width = constraints.maxWidth
+                            val height = constraints.maxHeight
+                            val floating = if (collapsed) Modifier
                                 .offset { androidx.compose.ui.unit.IntOffset(dockX.toInt(), dockY.toInt()) }
-                                .padding(bottom = 8.dp),
-                            { name -> stack.tasks.find { it.name == name }?.let(stack::close) },
-                            ) {
-                            overview = false
-                            if (it == "Команды") {
-                                menu = !menu
-                                search = ""
-                            } else launchItem(it)
+                                .pointerInput(width, height) {
+                                    val limit = (width - size.width).coerceAtLeast(0) / 2f
+                                    detectDragGestures { change, delta ->
+                                        change.consume()
+                                        dockX = (dockX + delta.x).coerceIn(-limit, limit)
+                                        dockY = (dockY + delta.y).coerceIn((size.height - height).coerceAtMost(0).toFloat(), 0f)
+                                    }
+                                } else Modifier
+                            NeonDock(
+                                if (menu) "Команды" else stack.active?.name.orEmpty(),
+                                stack.current.map { it.name }, stack.space, overview, collapsed,
+                                manage = { menu = false; overview = !overview },
+                                restore = { stack.active?.maximized = false },
+                                modifier = Modifier.align(Alignment.BottomCenter).then(floating).padding(bottom = 8.dp),
+                                close = { name -> stack.current.find { it.name == name }?.let(stack::close) },
+                                launch = { name ->
+                                    overview = false
+                                    if (name == "Команды") {
+                                        menu = !menu
+                                        search = ""
+                                    } else launchItem(name)
+                                }
+                            )
                         }
                     }
                 }

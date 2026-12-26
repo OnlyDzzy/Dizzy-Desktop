@@ -35,6 +35,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
         ProfileBrowser(manager)
         return
     }
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf(DebianRuntimeStatus(manager.installed(), 0)) }
     var busy by remember { mutableStateOf(false) }
@@ -91,14 +92,9 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                         manager = manager,
                         onPresented = { framePresented = true },
                         onFailure = { message ->
-                            // Keep the shared application-owned title bar even
-                            // when the Linux client reports a startup error.
-                            // It remains the only reliable place for window
-                            // controls on Android touch screens.
-                            task.clientChrome = false
-                            waylandOpen = false
-                            error = message ?: defaultError
-                            task.session.close()
+                            val reason = message ?: defaultError
+                            android.util.Log.w("DizzyWindow", "$initial: $reason")
+                            android.widget.Toast.makeText(appContext, reason, android.widget.Toast.LENGTH_LONG).show()
                             stack.close(task)
                         },
                     )

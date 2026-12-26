@@ -390,15 +390,22 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         bridge
     }.onFailure { android.util.Log.w("DizzyAudio", "PulseAudio unavailable", it) }.getOrNull()
 
-    fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576): Process {
-        if (args == DesktopBackend.gameArgs) {
-            val client = File(directory, "dizzy-game")
+    suspend fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576): Process {
+        val fex = args == DesktopBackend.x86GameArgs
+        if (DesktopBackend.isGame(args)) {
+            val client = File(directory, args.last().substringAfterLast('/'))
             context.assets.open(client.name).use { input -> client.outputStream().use { input.copyTo(it) } }
-            check(client.setExecutable(true, true)) { "Cannot prepare ARM64 game" }
+            check(client.setExecutable(true, true)) { "Не удалось подготовить игру" }
         }
         val x11 = DesktopBackend.needsX11(args.first())
         val env = mutableListOf("/usr/bin/env", "GSETTINGS_BACKEND=memory", "NO_AT_BRIDGE=1",
             "PULSE_SERVER=unix:/tmp/pulse.sock", "XDG_RUNTIME_DIR=/tmp", "TMPDIR=/tmp", "WAYLAND_DISPLAY=wayland-0", "LANG=C.UTF-8")
+        if (fex) {
+            prepareFex(context, directory) { session, command ->
+                commandBuilder(command, listOf("-b", "${session.absolutePath}:/tmp"), "libfoxproot.so")
+            }
+            env += listOf("HOME=/tmp", "FEX_ROOTFS=/")
+        }
         val shm = File(directory, "shm").apply { mkdir() }
         if (x11) {
             check(DesktopBackend.support.take(4).all { it in DebianIndex.installed(rootfs) }) {

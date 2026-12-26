@@ -10,7 +10,7 @@ internal class DesktopTask(val name: String, val args: List<String>?, val slot: 
     // Desktop applications own their title bar and window controls. Firefox
     // already uses this path, and X11 applications need the same behaviour so
     // Telegram, GIMP and the rest are controlled through their own header.
-    var clientChrome by mutableStateOf(name == "Firefox ESR" || (args != null && args != dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.gameArgs))
+    var clientChrome by mutableStateOf(name == "Firefox ESR" || (args != null && !dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.isGame(args)))
     var bounds by mutableStateOf<WindowBounds?>(null)
     var maximized by mutableStateOf(false)
     var minimized by mutableStateOf(false)

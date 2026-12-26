@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.net.URI
 import java.security.MessageDigest
@@ -23,12 +24,11 @@ private fun File.verified(): Boolean {
     return hash.joinToString("") { "%02x".format(it) } == SHA256
 }
 
-internal suspend fun probeFex(context: Context, builder: (File, List<String>) -> ProcessBuilder): String {
+private val fexCacheLock = kotlinx.coroutines.sync.Mutex()
+
+internal suspend fun prepareFex(context: Context, session: File, builder: (File, List<String>) -> ProcessBuilder) {
     val cache = File(context.cacheDir, "fex-2612.1.deb")
-    val session = File(context.cacheDir, "fex-test")
-    session.deleteRecursively()
-    check(session.mkdir()) { "Нет места для проверки FEX" }
-    try {
+    fexCacheLock.withLock {
         val archive = File(session, "runtime.deb")
         val cached = cache.verified()
         if (cached) cache.copyTo(archive)
@@ -54,32 +54,44 @@ internal suspend fun probeFex(context: Context, builder: (File, List<String>) ->
         }
         check(archive.verified()) { "Не совпала контрольная сумма FEX" }
         if (!cached) archive.copyTo(cache, overwrite = true)
+    }
+    runFexStep(session, builder, "Распаковка", "/usr/bin/dpkg-deb", "-x", "/tmp/runtime.deb", "/tmp")
+    File(session, "runtime.deb").delete()
+}
+
+private suspend fun runFexStep(session: File, builder: (File, List<String>) -> ProcessBuilder,
+    stage: String, vararg args: String, requireMarker: Boolean = false) {
+    val log = File(session, "output")
+    val process = builder(session, listOf("/usr/bin/env", "HOME=/tmp", "TMPDIR=/tmp",
+        "XDG_RUNTIME_DIR=/tmp", "FEX_ROOTFS=/", "/usr/bin/timeout", "-k", "2", "15") + args)
+        .redirectOutput(log).start()
+    try {
+        val deadline = SystemClock.elapsedRealtime() + 25000
+        while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
+            currentCoroutineContext().ensureActive()
+            check(SystemClock.elapsedRealtime() < deadline) { "$stage · превышено время ожидания" }
+        }
+        val output = log.bufferedReader().use { it.readText().trim() }
+        check(process.exitValue() == 0) { "$stage · код ${process.exitValue()} · ${output.takeLast(250)}" }
+        if (requireMarker) check(fexPassed(process.exitValue(), output)) {
+            "FEX не вернул результат x86-64 · ${output.takeLast(180)}"
+        }
+    } finally {
+        if (process.isAlive) process.destroyForcibly().waitFor(2, TimeUnit.SECONDS)
+    }
+}
+
+internal suspend fun probeFex(context: Context, builder: (File, List<String>) -> ProcessBuilder): String {
+    val session = File(context.cacheDir, "fex-test")
+    session.deleteRecursively()
+    check(session.mkdir()) { "Нет места для проверки FEX" }
+    try {
+        prepareFex(context, session, builder)
         val probe = File(session, "probe")
         context.assets.open("dizzy-x86-probe").use { input -> probe.outputStream().use { input.copyTo(it) } }
         check(probe.setExecutable(true, true))
-        suspend fun run(stage: String, vararg args: String, requireMarker: Boolean = false) {
-            val log = File(session, "output")
-            val process = builder(session, listOf("/usr/bin/env", "HOME=/tmp", "TMPDIR=/tmp",
-                "XDG_RUNTIME_DIR=/tmp", "FEX_ROOTFS=/", "/usr/bin/timeout", "-k", "2", "15") + args)
-                .redirectOutput(log).start()
-            try {
-                val deadline = SystemClock.elapsedRealtime() + 25000
-                while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
-                    currentCoroutineContext().ensureActive()
-                    check(SystemClock.elapsedRealtime() < deadline) { "$stage · превышено время ожидания" }
-                }
-                val output = log.bufferedReader().use { it.readText().trim() }
-                check(process.exitValue() == 0) { "$stage · код ${process.exitValue()} · ${output.takeLast(250)}" }
-                if (requireMarker) check(fexPassed(process.exitValue(), output)) {
-                    "FEX не вернул результат x86-64 · ${output.takeLast(180)}"
-                }
-            } finally {
-                if (process.isAlive) process.destroyForcibly().waitFor(2, TimeUnit.SECONDS)
-            }
-        }
-        run("Распаковка", "/usr/bin/dpkg-deb", "-x", "/tmp/runtime.deb", "/tmp")
         val start = SystemClock.elapsedRealtime()
-        run("FEX", "/tmp/usr/bin/FEX", "/tmp/probe", requireMarker = true)
+        runFexStep(session, builder, "FEX", "/tmp/usr/bin/FEX", "/tmp/probe", requireMarker = true)
         return "Linux x86-64 выполнен · запуск и завершение за ${SystemClock.elapsedRealtime() - start} мс"
     } finally {
         session.deleteRecursively()

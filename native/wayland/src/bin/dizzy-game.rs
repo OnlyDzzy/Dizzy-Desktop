@@ -26,6 +26,7 @@ struct Game {
     pixels: Vec<u8>,
     dirty: bool,
     frames: u64,
+    taps: u32,
     started: Instant,
 }
 fn draw(g: &mut Game) -> io::Result<()> {
@@ -45,6 +46,31 @@ fn draw(g: &mut Game) -> io::Result<()> {
             p[i + 3] = 255;
         }
     }
+    #[cfg(target_arch = "x86_64")]
+    {
+        use font8x8::UnicodeFonts;
+        let label = format!(
+            "DIZZY / x86-64     TAP TO REVERSE     TAPS {:03}",
+            g.taps % 1000
+        );
+        for (i, ch) in label.chars().enumerate() {
+            if let Some(rows) = font8x8::BASIC_FONTS.get(ch) {
+                for (y, row) in rows.iter().enumerate() {
+                    for x in 0..8 {
+                        if row & (1 << x) != 0 {
+                            let offset = ((y + 13) * W + 16 + i * 10 + x) * 4;
+                            p[offset..offset + 4].copy_from_slice(&[244, 224, 248, 255]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let color = match (cfg!(target_arch = "x86_64"), g.taps % 2) {
+        (true, 0) => [204, 235, 52, 255],
+        (true, _) => [64, 174, 255, 255],
+        _ => [244, 74, 195, 255],
+    };
     let x = g.x as i32;
     let y = g.y as i32;
     for yy in -24..=24 {
@@ -54,7 +80,7 @@ fn draw(g: &mut Game) -> io::Result<()> {
                 let dy = y + yy;
                 if dx >= 0 && dy >= 0 && dx < W as i32 && dy < H as i32 {
                     let i = (dy as usize * W + dx as usize) * 4;
-                    p[i..i + 4].copy_from_slice(&[244, 74, 195, 255]);
+                    p[i..i + 4].copy_from_slice(&color);
                 }
             }
         }
@@ -192,6 +218,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Game {
                 state: WEnum::Value(wl_pointer::ButtonState::Pressed),
                 ..
             } => {
+                g.taps += 1;
                 g.vx = -g.vx;
                 g.vy = -g.vy;
             }
@@ -210,7 +237,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let surface = comp.create_surface(&h, ());
     let shell = base.get_xdg_surface(&surface, &h, ());
     let top = shell.get_toplevel(&h, ());
-    top.set_title("Dizzy ARM64 GPU Test Game".into());
+    top.set_title(format!("Dizzy Game / {}", std::env::consts::ARCH));
     top.set_app_id("dev.onlydzzy.DizzyGame".into());
     let path = std::env::temp_dir().join("dizzy-game-frame");
     let file = std::fs::OpenOptions::new()
@@ -246,6 +273,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pointer: (0., 0.),
         dirty: false,
         frames: 0,
+        taps: 0,
         started: Instant::now(),
     };
     g.surface.commit();

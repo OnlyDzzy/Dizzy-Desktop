@@ -169,12 +169,12 @@ internal fun NeonDock(active: String, running: List<String>, space: Int, overvie
 internal fun CommandPanel(query:String, edit:(String)->Unit, apps:Set<String>, launch:(String)->Unit,
                           close:()->Unit, modifier:Modifier) {
     var catalog by remember { mutableStateOf(false) }
-    val commands = listOf("Открыть терминал","Открыть файлы","Настройки системы","Запустить приложение","Запустить ARM64 игру")
-    val targets = listOf("Terminal","Files","Устройство","Debian","Dizzy GPU Test Game")
-    val icons = listOf(0,1,4,5,7)
-    val names = (listOf("Firefox ESR", "Dizzy GPU Test Game", "Links", "Debian") + apps.sorted()).distinct()
-    BoxWithConstraints(modifier.fillMaxWidth(.44f).heightIn(max=258.dp).glass(18)) {
-        val compact = maxHeight < 246.dp
+    val commands = listOf("Открыть терминал","Открыть файлы","Настройки системы","Запустить приложение","Запустить ARM64 игру","Игра x86-64 через FEX")
+    val targets = listOf("Terminal","Files","Устройство","Debian","Dizzy GPU Test Game","Dizzy x86-64 · FEX")
+    val icons = listOf(0,1,4,5,7,7)
+    val names = (listOf("Firefox ESR", "Dizzy x86-64 · FEX", "Dizzy GPU Test Game", "Links", "Debian") + apps.sorted()).distinct()
+    BoxWithConstraints(modifier.fillMaxWidth(.44f).heightIn(max=310.dp).glass(18)) {
+        val compact = maxHeight < 310.dp
         Column {
             Row(Modifier.fillMaxWidth().background(Color(0x282e2049)).height(if(compact) 32.dp else 40.dp)
                 .padding(start=22.dp), verticalAlignment=Alignment.CenterVertically) {

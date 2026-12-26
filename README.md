@@ -10,7 +10,7 @@ Dizzy Desktop — Android-приложение с собственным раб�
 
 Для сборки из терминала укажите пути к JDK и SDK в `JAVA_HOME` и `ANDROID_HOME`. Стандартный путь к SDK на macOS — `$HOME/Library/Android/sdk`.
 
-Для Wayland установите Rust 1.95 с целями `aarch64-linux-android` и `aarch64-unknown-linux-musl`, а также Android NDK r28c. Укажите полный путь к `aarch64-linux-android30-clang` из NDK в `DIZZY_ANDROID_LINKER`. Gradle запускает Cargo с зафиксированным `Cargo.lock` и включает Android-композитор и Linux-клиент в один APK. Если Cargo не в `PATH`, задайте `DIZZY_CARGO`.
+Для Wayland установите Rust 1.95 с целями `aarch64-linux-android`, `aarch64-unknown-linux-musl` и `x86_64-unknown-linux-musl`, а также Android NDK r28c. Укажите полный путь к `aarch64-linux-android30-clang` из NDK в `DIZZY_ANDROID_LINKER`. Gradle запускает Cargo с зафиксированным `Cargo.lock` и включает Android-композитор и Linux-клиент в один APK. Если Cargo не в `PATH`, задайте `DIZZY_CARGO`.
 
 ```sh
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
@@ -195,7 +195,7 @@ Dizzy читает буферы Wayland из общей памяти и пере
 
 В 0.1.43 на ARM64-эмуляторе проверены запуск и повторный запуск тестовой игры Wayland с выводом через общую память. Проверка аппаратного ускорения на Xiaomi 15 остаётся отдельной задачей.
 
-В ветке разработки откройте «Настройки системы» → «Проверить x86-64 через FEX». Требуется установленный Debian. При первой проверке Dizzy загружает пакет FEX (3,4 МБ) и сверяет SHA-256. [Методика и ограничения](docs/testing/fex.md).
+В версии 0.1.44 установите Debian и выберите «Команды» → «Игра x86-64 через FEX». Коснитесь мяча или фона для смены цвета и направления. Для проверки без графики откройте «Настройки системы» → «Проверить x86-64 через FEX». Требуется установленный Debian. При первой проверке Dizzy загружает пакет FEX (3,4 МБ) и сверяет SHA-256. [Методика и ограничения](docs/testing/fex.md).
 
 ## ARM64 Linux game runtime
 

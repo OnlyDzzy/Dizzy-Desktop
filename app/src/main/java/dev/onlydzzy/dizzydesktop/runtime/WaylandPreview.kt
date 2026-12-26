@@ -54,7 +54,7 @@ internal object WaylandPreview {
                     var client: Process? = null
                     var audio: LinuxAudio? = null
                     try {
-                        if ((firefox || desktopArgs != null) && desktopArgs != DesktopBackend.gameArgs) audio = manager.startAudio(directory)
+                        if ((firefox || desktopArgs != null) && !DesktopBackend.isGame(desktopArgs)) audio = manager.startAudio(directory)
                         val size = viewport.get()
                         val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs,
                             size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576)

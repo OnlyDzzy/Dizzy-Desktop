@@ -98,6 +98,7 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                         val target = if (name != "Устройство" && !manager.installed()) "Debian" else name
                         val args = when (target) {
                             "Firefox ESR" -> null
+                            "Dizzy x86-64 · FEX" -> dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.x86GameArgs
                             "Dizzy GPU Test Game" -> dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.gameArgs
                             else -> apps[target]
                         }
@@ -136,7 +137,8 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                             }
                         } else if (menu) {
                             CommandPanel(search, { search = it }, apps.keys, ::launchItem,
-                                { menu = false }, Modifier.align(Alignment.Center).zIndex(10000f))
+                                { menu = false }, Modifier.align(Alignment.Center).zIndex(10000f)
+                                    .padding(bottom = 64.dp))
                         }
                     }
                     if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {

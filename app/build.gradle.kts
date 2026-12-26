@@ -36,19 +36,28 @@ val buildWayland by tasks.registering(Exec::class) {
     }
 }
 
-val buildGame by tasks.registering(Exec::class) {
+fun registerGame(task: String, arch: String, asset: String) = tasks.register<Exec>(task) {
+    val target = "$arch-unknown-linux-musl"
     val cargo = providers.environmentVariable("DIZZY_CARGO").orElse("cargo")
     val manifest = waylandSources.file("Cargo.toml")
     inputs.files(manifest, waylandSources.file("Cargo.lock"), waylandSources.file("src/bin/dizzy-game.rs"))
-    outputs.file(waylandAssets.map { it.file("dizzy-game") })
+    outputs.file(waylandAssets.map { it.file(asset) })
     doFirst {
         environment("CARGO_TARGET_DIR", waylandBuild.get().dir("cargo").asFile.absolutePath)
-        environment("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", "-Clinker=rust-lld -Clinker-flavor=ld.lld")
+        environment("CARGO_TARGET_${arch.uppercase()}_UNKNOWN_LINUX_MUSL_RUSTFLAGS", "-Clinker=rust-lld -Clinker-flavor=ld.lld")
         executable = cargo.get()
-        args("build", "--bin", "dizzy-game", "--release", "--locked", "--target", "aarch64-unknown-linux-musl", "--manifest-path", manifest.asFile.absolutePath)
+        args("build", "--bin", "dizzy-game", "--release", "--locked", "--target", target, "--manifest-path", manifest.asFile.absolutePath)
     }
-    doLast { copy { from(waylandBuild.get().file("cargo/aarch64-unknown-linux-musl/release/dizzy-game")); into(waylandAssets.get()) } }
+    doLast {
+        copy {
+            from(waylandBuild.get().file("cargo/$target/release/dizzy-game"))
+            into(waylandAssets.get())
+            rename { asset }
+        }
+    }
 }
+val buildGame = registerGame("buildGame", "aarch64", "dizzy-game")
+val buildX86Game = registerGame("buildX86Game", "x86_64", "dizzy-game-x86")
 
 val buildWaylandClient by tasks.registering(Exec::class) {
     val cargo = providers.environmentVariable("DIZZY_CARGO").orElse("cargo")
@@ -79,8 +88,8 @@ android {
         applicationId = "dev.onlydzzy.dizzydesktop"
         minSdk = 30
         targetSdk = 36
-        versionCode = 45
-        versionName = "0.1.43"
+        versionCode = 46
+        versionName = "0.1.44"
         buildConfigField("boolean", "TEST_LVP", providers.gradleProperty("dizzyTestLvp").isPresent.toString())
     }
 
@@ -126,7 +135,7 @@ val buildBrowser by tasks.registering(Exec::class) {
     commandLine("bash", script.asFile.absolutePath, browserAssets.get().dir("browser").asFile.absolutePath)
 }
 android.sourceSets.getByName("main").assets.srcDir(browserAssets)
-tasks.named("preBuild") { dependsOn(buildWayland, buildWaylandClient, buildGame, buildBrowser) }
+tasks.named("preBuild") { dependsOn(buildWayland, buildWaylandClient, buildGame, buildX86Game, buildBrowser) }
 
 kotlin { jvmToolchain(17) }
 

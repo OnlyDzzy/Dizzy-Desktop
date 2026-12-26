@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import dev.onlydzzy.dizzydesktop.runtime.DesktopBackend
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,8 +99,9 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                         val target = if (name != "Устройство" && !manager.installed()) "Debian" else name
                         val args = when (target) {
                             "Firefox ESR" -> null
-                            "Dizzy x86-64 · FEX" -> dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.x86GameArgs
-                            "Dizzy GPU Test Game" -> dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.gameArgs
+                            DesktopBackend.wevName -> DesktopBackend.wevArgs
+                            "Dizzy x86-64 · FEX" -> DesktopBackend.x86GameArgs
+                            "Dizzy GPU Test Game" -> DesktopBackend.gameArgs
                             else -> apps[target]
                         }
                         stack.open(target, args)

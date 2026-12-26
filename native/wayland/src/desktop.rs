@@ -332,7 +332,7 @@ impl Desktop {
 }
 
 pub(crate) fn register(display: &DisplayHandle) {
-    display.create_global::<Compositor, xdg_wm_base::XdgWmBase, _>(1, ());
+    display.create_global::<Compositor, xdg_wm_base::XdgWmBase, _>(2, ());
     display.create_global::<Compositor, wl_seat::WlSeat, _>(8, ());
     display.create_global::<Compositor, wl_output::WlOutput, _>(3, ());
     display.create_global::<Compositor, manager::WlDataDeviceManager, _>(3, ());

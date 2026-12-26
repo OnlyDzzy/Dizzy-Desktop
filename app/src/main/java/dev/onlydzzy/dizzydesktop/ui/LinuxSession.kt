@@ -13,6 +13,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** One process and compositor per desktop task, independent of Android views. */
 internal class LinuxSession(private val profileId: String) {
+    var wevEvent by androidx.compose.runtime.mutableStateOf("Коснитесь поля или переместите указатель")
+        private set
     val frames = FrameMeter()
     var attached by androidx.compose.runtime.mutableStateOf(false)
         private set
@@ -41,7 +43,8 @@ internal class LinuxSession(private val profileId: String) {
             try {
                 WaylandPreview.show(target, firefox, args, java.io.File(context.filesDir, "wayland-sessions"), profileId, manager, inputs, viewport,
                     popupVisible, frames, { text -> withContext(Dispatchers.Main) { observer?.copy?.invoke(text) } },
-                    { event -> withContext(Dispatchers.Main) { observer?.action?.invoke(event) } }) {
+                    { event -> withContext(Dispatchers.Main) { observer?.action?.invoke(event) } },
+                    { event -> wevEvent = event }) {
                     withContext(Dispatchers.Main) {
                         presented = true
                         observer?.ready?.invoke()

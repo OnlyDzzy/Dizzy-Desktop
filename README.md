@@ -202,3 +202,7 @@ Dizzy читает буферы Wayland из общей памяти и пере
 Version 0.1.40 adds a GUI entry named `Запустить ARM64 игру`. It bundles the native AArch64 Wayland test game `Dizzy GPU Test Game`, launches it through the embedded PRoot runtime, and renders an animated shared-memory surface. The game is a runtime validation client for the graphics pipeline, not a commercial game or a Wine/FEX compatibility layer.
 
 The emulator validation covered the signed APK, menu entry, Debian profile, embedded AArch64 ELF and Wayland window creation. The standard emulator does not expose an Adreno KGSL device, so Turnip hardware acceleration and real game GPU performance remain unverified there.
+
+### 0.1.45 · wev для x86-64
+
+Откройте «Команды» → «Запустить приложение» → «wev · Ввод x86-64». Утилита из Debian показывает события мыши и касаний в отдельном окне. При первом запуске потребуется интернет для загрузки FEX и зависимостей (до 10,2 МБ). [Подробности проверки](docs/testing/fex.md).

@@ -391,7 +391,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     }.onFailure { android.util.Log.w("DizzyAudio", "PulseAudio unavailable", it) }.getOrNull()
 
     suspend fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576): Process {
-        val fex = args == DesktopBackend.x86GameArgs
+        val fex = args == DesktopBackend.x86GameArgs || args == DesktopBackend.wevArgs
         if (DesktopBackend.isGame(args)) {
             val client = File(directory, args.last().substringAfterLast('/'))
             context.assets.open(client.name).use { input -> client.outputStream().use { input.copyTo(it) } }
@@ -401,8 +401,13 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         val env = mutableListOf("/usr/bin/env", "GSETTINGS_BACKEND=memory", "NO_AT_BRIDGE=1",
             "PULSE_SERVER=unix:/tmp/pulse.sock", "XDG_RUNTIME_DIR=/tmp", "TMPDIR=/tmp", "WAYLAND_DISPLAY=wayland-0", "LANG=C.UTF-8")
         if (fex) {
-            prepareFex(context, directory) { session, command ->
+            val builder = { session: File, command: List<String> ->
                 commandBuilder(command, listOf("-b", "${session.absolutePath}:/tmp"), "libfoxproot.so")
+            }
+            prepareFex(context, directory, builder)
+            if (args == DesktopBackend.wevArgs) {
+                prepareWev(context, directory, builder)
+                env += listOf("_STDBUF_O=L", "XKB_CONFIG_ROOT=/tmp/guest/usr/share/X11/xkb")
             }
             env += listOf("HOME=/tmp", "FEX_ROOTFS=/")
         }
@@ -419,9 +424,11 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         } else {
             env += listOf("GDK_BACKEND=wayland", "QT_QPA_PLATFORM=wayland")
         }
-        return commandBuilder(env + args,
+        val process = commandBuilder(env + args,
             listOf("-b", "${directory.absolutePath}:/tmp", "-b", "${shm.absolutePath}:/dev/shm"),
-            "libfoxproot.so", user = x11).redirectOutput(File(directory, "client.log")).start()
+            "libfoxproot.so", user = x11)
+        if (args != DesktopBackend.wevArgs) process.redirectOutput(File(directory, "client.log"))
+        return process.start()
     }
 
     private val gpuDir = File(context.filesDir, if (BuildConfig.TEST_LVP) "linux/gpu-test" else "linux/gpu-38")

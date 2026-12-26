@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import dev.onlydzzy.dizzydesktop.runtime.DesktopBackend
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.Modifier
@@ -172,7 +173,7 @@ internal fun CommandPanel(query:String, edit:(String)->Unit, apps:Set<String>, l
     val commands = listOf("Открыть терминал","Открыть файлы","Настройки системы","Запустить приложение","Запустить ARM64 игру","Игра x86-64 через FEX")
     val targets = listOf("Terminal","Files","Устройство","Debian","Dizzy GPU Test Game","Dizzy x86-64 · FEX")
     val icons = listOf(0,1,4,5,7,7)
-    val names = (listOf("Firefox ESR", "Dizzy x86-64 · FEX", "Dizzy GPU Test Game", "Links", "Debian") + apps.sorted()).distinct()
+    val names = (listOf(DesktopBackend.wevName, "Firefox ESR", "Dizzy x86-64 · FEX", "Dizzy GPU Test Game", "Links", "Debian") + apps.sorted()).distinct()
     BoxWithConstraints(modifier.fillMaxWidth(.44f).heightIn(max=310.dp).glass(18)) {
         val compact = maxHeight < 310.dp
         Column {

@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import dev.onlydzzy.dizzydesktop.runtime.DesktopBackend
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -68,12 +69,16 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var keyboard by remember { mutableStateOf<(Boolean) -> Unit>({}) }
     Surface(modifier, color = Color(0xff160f24)) {
         Column(Modifier.fillMaxSize()) {
-            if (waylandOpen && initial != "Firefox ESR" && !dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.isGame(desktopArgs)) {
+            if (waylandOpen && initial != "Firefox ESR" && !DesktopBackend.shellControls(desktopArgs)) {
                 Row(Modifier.fillMaxWidth().height(32.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     if (desktopArgs == null) TextButton(enabled = framePresented, onClick = { keyboard(true) }, contentPadding = PaddingValues(0.dp)) { Text("URL") }
                     if (firefox) TextButton(onClick = toggleLayout, contentPadding = PaddingValues(0.dp)) { Text(if (russian) "RU" else "EN") }
                     TextButton(enabled = framePresented, onClick = { keyboard(false) }, contentPadding = PaddingValues(0.dp)) { Text("Клавиши") }
                 }
+            }
+            if (waylandOpen && desktopArgs == DesktopBackend.wevArgs) {
+                Text(task.session.wevEvent, Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    color = Color(0xff62f5d4), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
             }
             if (waylandOpen) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = androidx.compose.ui.Alignment.Center) {
@@ -102,7 +107,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
                             Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 CircularProgressIndicator()
-                                Text(if (desktopArgs != null) "Запуск $initial…" else if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
+                                Text(if (desktopArgs == DesktopBackend.wevArgs) "Подготовка wev и FEX… При первом запуске потребуется интернет (10,2 МБ)." else if (desktopArgs != null) "Запуск $initial…" else if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
                             }
                         }
                     }

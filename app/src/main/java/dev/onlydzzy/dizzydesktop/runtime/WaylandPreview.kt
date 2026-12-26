@@ -3,6 +3,7 @@ package dev.onlydzzy.dizzydesktop.runtime
 import android.view.Surface
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -41,6 +42,7 @@ internal object WaylandPreview {
         frames: FrameMeter,
         onCopy: suspend (String) -> Unit,
         onWindowAction: suspend (Int) -> Unit,
+        onWev: suspend (String) -> Unit,
         onPresented: suspend () -> Unit,
     ) =
         withContext(Dispatchers.IO) {
@@ -54,12 +56,23 @@ internal object WaylandPreview {
                     var client: Process? = null
                     var audio: LinuxAudio? = null
                     try {
-                        if ((firefox || desktopArgs != null) && !DesktopBackend.isGame(desktopArgs)) audio = manager.startAudio(directory)
+                        if ((firefox || desktopArgs != null) && !DesktopBackend.shellControls(desktopArgs)) audio = manager.startAudio(directory)
                         val size = viewport.get()
                         val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs,
                             size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576)
                         else if (firefox) manager.launchFirefox(directory, profileId, allowGpu) else manager.launchWaylandClient(directory)
                         client = running
+                        val wevError = AtomicReference("")
+                        if (desktopArgs == DesktopBackend.wevArgs) launch {
+                            val events = WevEvents()
+                            running.inputStream.bufferedReader().useLines { lines ->
+                                for (line in lines) {
+                                    if (line.startsWith("[") && "] " in line) {
+                                        events.accept(line)?.let { onWev(it) }
+                                    } else if (line.isNotBlank()) wevError.set(line.take(300))
+                                }
+                            }
+                        }
                         var attached: Surface? = null
                         var sent: BrowserInput? = null
                         suspend fun pump(kind: Int, x: Float, y: Float): Boolean {
@@ -91,7 +104,7 @@ internal object WaylandPreview {
                             syncWindow()
                             check(running.isAlive) {
                                 val logFile = File(directory, "client.log")
-                                val log = if (logFile.isFile) logFile.inputStream().use {
+                                val log = if (desktopArgs == DesktopBackend.wevArgs) wevError.get() else if (logFile.isFile) logFile.inputStream().use {
                                     val bytes = ByteArray(4096)
                                     bytes.decodeToString(endIndex = it.read(bytes).coerceAtLeast(0)).trim()
                                 } else "клиент не создал журнал запуска"
@@ -99,6 +112,7 @@ internal object WaylandPreview {
                             }
                         }
                         val deadline = when {
+                            desktopArgs == DesktopBackend.wevArgs -> 30_000L
                             browser && manager.startingGpu(profileId) -> 90_000L
                             firefox -> 180_000L
                             else -> 8_000L

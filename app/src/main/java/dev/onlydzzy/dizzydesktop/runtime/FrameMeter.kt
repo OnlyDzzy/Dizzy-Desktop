@@ -9,7 +9,10 @@ internal class FrameMeter {
     private var count = 0
     private var next = 0
     fun reset() { count = 0; next = 0 }
+    var totalFrames = 0L
+        private set
     fun record(now: Long) {
+        totalFrames++
         times[next] = now
         next = (next + 1) % times.size
         count = minOf(count + 1, times.size)

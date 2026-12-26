@@ -22,7 +22,7 @@ internal fun fexPassed(exit: Int, output: String) =
     exit == 0 && output.lineSequence().any { it == "DIZZY_X86_64_OK" }
 
 private data class Package(val name: String, val url: String, val size: Long, val sha: String) {
-    fun cache(context: Context) = File(context.cacheDir, if (name == "FEX") "fex-2612.1.deb" else "amd64-$name.deb")
+    fun cache(context: Context) = File(context.cacheDir, if (name == "FEX") "fex-2612.1.deb" else if (name == "Box64") "box64-0.4.3.deb" else "amd64-$name.deb")
 }
 
 private val wevPackages = listOf(
@@ -52,6 +52,12 @@ private val fexCacheLock = kotlinx.coroutines.sync.Mutex()
 
 internal suspend fun prepareFex(context: Context, session: File, builder: (File, List<String>) -> ProcessBuilder) {
     val pkg = Package("FEX", PACKAGE, SIZE, SHA256)
+    fexCacheLock.withLock { unpack(context, session, builder, listOf(pkg), "/tmp") }
+}
+
+internal suspend fun prepareBox64(context: Context, session: File, builder: (File, List<String>) -> ProcessBuilder) {
+    val pkg = Package("Box64", "https://deb.debian.org/debian/pool/main/b/box64/box64_0.4.3-3+dfsg-1_arm64.deb",
+        3620708L, "136cf47a54345d180cdcdb61ac320717d50047d6c0d13ca5e3f6335cd7e1bdbf")
     fexCacheLock.withLock { unpack(context, session, builder, listOf(pkg), "/tmp") }
 }
 

@@ -305,3 +305,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("Dizzy ARM64 game frames={}", g.frames);
     Ok(())
 }
+
+// Box64 0.4.3 lacks the guest ppoll syscall. Wayland waits indefinitely
+// without a signal mask, for which poll has identical semantics.
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+unsafe extern "C" fn __wrap_ppoll(
+    fds: *mut libc::pollfd,
+    count: libc::nfds_t,
+    timeout: *const libc::timespec,
+    mask: *const libc::sigset_t,
+) -> libc::c_int {
+    if timeout.is_null() && mask.is_null() {
+        libc::poll(fds, count, -1)
+    } else {
+        libc::syscall(libc::SYS_ppoll, fds, count, timeout, mask, 8usize) as libc::c_int
+    }
+}

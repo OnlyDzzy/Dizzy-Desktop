@@ -44,7 +44,8 @@ fun registerGame(task: String, arch: String, asset: String) = tasks.register<Exe
     outputs.file(waylandAssets.map { it.file(asset) })
     doFirst {
         environment("CARGO_TARGET_DIR", waylandBuild.get().dir("cargo").asFile.absolutePath)
-        environment("CARGO_TARGET_${arch.uppercase()}_UNKNOWN_LINUX_MUSL_RUSTFLAGS", "-Clinker=rust-lld -Clinker-flavor=ld.lld")
+        val compat = if (arch == "x86_64") " --cfg=rustix_use_libc -Clink-arg=--wrap=ppoll" else ""
+        environment("CARGO_TARGET_${arch.uppercase()}_UNKNOWN_LINUX_MUSL_RUSTFLAGS", "-Clinker=rust-lld -Clinker-flavor=ld.lld$compat")
         executable = cargo.get()
         args("build", "--bin", "dizzy-game", "--release", "--locked", "--target", target, "--manifest-path", manifest.asFile.absolutePath)
     }
@@ -88,8 +89,8 @@ android {
         applicationId = "dev.onlydzzy.dizzydesktop"
         minSdk = 30
         targetSdk = 36
-        versionCode = 47
-        versionName = "0.1.45"
+        versionCode = 48
+        versionName = "0.1.46"
         buildConfigField("boolean", "TEST_LVP", providers.gradleProperty("dizzyTestLvp").isPresent.toString())
     }
 

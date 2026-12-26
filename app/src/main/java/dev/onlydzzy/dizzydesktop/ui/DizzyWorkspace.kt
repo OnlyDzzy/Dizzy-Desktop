@@ -99,6 +99,7 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                         val target = if (name != "Устройство" && !manager.installed()) "Debian" else name
                         val args = when (target) {
                             "Firefox ESR" -> null
+                            DesktopBackend.benchmarkName -> null
                             DesktopBackend.wevName -> DesktopBackend.wevArgs
                             "Dizzy x86-64 · FEX" -> DesktopBackend.x86GameArgs
                             "Dizzy GPU Test Game" -> DesktopBackend.gameArgs
@@ -121,6 +122,8 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                                 DesktopFrame(task, stack, w, h, active, { menu = false; stack.raise(task) }) {
                                     if (task.name == "Устройство") {
                                         DeviceContent(stack, manager) { overview = true }
+                                    } else if (task.name == DesktopBackend.benchmarkName) {
+                                        TranslatorBenchmark(manager, task.profileId, active)
                                     } else RuntimeWindow(Modifier.fillMaxSize(), task.name, task.args, stack.russian,
                                         { stack.russian = !stack.russian }, active, manager, ::launchItem,
                                         stack.tasks.size == 1 && stack.peer?.tasks.isNullOrEmpty(), task, stack,

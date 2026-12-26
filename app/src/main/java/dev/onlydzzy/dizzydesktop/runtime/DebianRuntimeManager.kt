@@ -400,6 +400,12 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         val x11 = DesktopBackend.needsX11(args.first())
         val env = mutableListOf("/usr/bin/env", "GSETTINGS_BACKEND=memory", "NO_AT_BRIDGE=1",
             "PULSE_SERVER=unix:/tmp/pulse.sock", "XDG_RUNTIME_DIR=/tmp", "TMPDIR=/tmp", "WAYLAND_DISPLAY=wayland-0", "LANG=C.UTF-8")
+        if (args == DesktopBackend.boxGameArgs) {
+            prepareBox64(context, directory) { session, command ->
+                commandBuilder(command, listOf("-b", "${session.absolutePath}:/tmp"), "libfoxproot.so")
+            }
+            env += listOf("HOME=/tmp", "BOX64_DYNAREC=1", "BOX64_LOG=1")
+        }
         if (fex) {
             val builder = { session: File, command: List<String> ->
                 commandBuilder(command, listOf("-b", "${session.absolutePath}:/tmp"), "libfoxproot.so")

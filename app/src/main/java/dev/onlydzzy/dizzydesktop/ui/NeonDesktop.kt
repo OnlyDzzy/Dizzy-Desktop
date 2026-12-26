@@ -173,7 +173,7 @@ internal fun CommandPanel(query:String, edit:(String)->Unit, apps:Set<String>, l
     val commands = listOf("Открыть терминал","Открыть файлы","Настройки системы","Запустить приложение","Запустить ARM64 игру","Игра x86-64 через FEX")
     val targets = listOf("Terminal","Files","Устройство","Debian","Dizzy GPU Test Game","Dizzy x86-64 · FEX")
     val icons = listOf(0,1,4,5,7,7)
-    val names = (listOf(DesktopBackend.wevName, "Firefox ESR", "Dizzy x86-64 · FEX", "Dizzy GPU Test Game", "Links", "Debian") + apps.sorted()).distinct()
+    val names = (listOf(DesktopBackend.benchmarkName, DesktopBackend.wevName, "Firefox ESR", "Dizzy x86-64 · FEX", "Dizzy GPU Test Game", "Links", "Debian") + apps.sorted()).distinct()
     BoxWithConstraints(modifier.fillMaxWidth(.44f).heightIn(max=310.dp).glass(18)) {
         val compact = maxHeight < 310.dp
         Column {
@@ -278,7 +278,7 @@ internal fun AssistantTab(open:()->Unit, modifier:Modifier) {
 private data class Sample(val cpu: Float?, val ram: Long, val memory: Long, val disk: Long?, val capacity: Long,
                           val battery: Float?, val thermal: Int?, val processes: Int, val rss: Boolean)
 
-private fun dizzyProcesses(): List<ProcessReading> {
+internal fun dizzyProcesses(includePss: Boolean = true): List<ProcessReading> {
     val uid = Process.myUid()
     val pages = android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)
     return File("/proc").listFiles().orEmpty().mapNotNull { dir ->
@@ -286,7 +286,7 @@ private fun dizzyProcesses(): List<ProcessReading> {
         runCatching {
             if (android.system.Os.stat(dir.path).st_uid != uid) return@runCatching null
             val stat = File(dir, "stat").readText()
-            val pss = runCatching {
+            val pss = if (!includePss) null else runCatching {
                 File(dir, "smaps_rollup").useLines { lines ->
                     lines.first { it.startsWith("Pss:") }.substringAfter(':').trim().substringBefore(' ').toLong() * 1024
                 }

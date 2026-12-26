@@ -3,13 +3,15 @@ package dev.onlydzzy.dizzydesktop.runtime
 internal object DesktopBackend {
     val gameArgs = listOf("/tmp/dizzy-game")
     val x86GameArgs = listOf("/tmp/usr/bin/FEX", "/tmp/dizzy-game-x86")
+    const val benchmarkName = "FEX vs Box64"
+    val boxGameArgs = listOf("/tmp/usr/bin/box64", x86GameArgs.last())
     const val wevName = "wev · Ввод x86-64"
     private const val guestLib = "/tmp/guest/usr/lib/x86_64-linux-gnu"
     val wevArgs = listOf("/tmp/usr/bin/FEX", "$guestLib/ld-linux-x86-64.so.2",
         "--library-path", guestLib, "--preload", "/tmp/guest/usr/libexec/coreutils/libstdbuf.so",
         "/tmp/guest/usr/bin/wev", "-f", "wl_pointer", "-f", "wl_touch")
     fun shellControls(args: List<String>?) = isGame(args) || args == wevArgs
-    fun isGame(args: List<String>?) = args == gameArgs || args == x86GameArgs
+    fun isGame(args: List<String>?) = args == gameArgs || args == x86GameArgs || args == boxGameArgs
     val support = listOf("xwayland", "xauth", "x11-utils", "matchbox-window-manager", "fonts-dejavu-core")
     fun needsX11(name: String): Boolean {
         val binary = name.substringAfterLast('/')

@@ -77,6 +77,11 @@ internal class LinuxSession(private val profileId: String) {
         }
     }
 
+    suspend fun stopAndWait() {
+        close()
+        job?.join()
+    }
+
     fun close() {
         attached = false
         observer = null

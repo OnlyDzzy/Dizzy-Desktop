@@ -26,7 +26,7 @@ internal object WaylandPreview {
         cacheDir.mkdirs()
         if (!cleaned) {
             cacheDir.listFiles()?.filter { it.name.matches(clearStaleSessions.value) && !Files.isSymbolicLink(it.toPath()) }
-                ?.forEach { it.deleteRecursively() }
+                ?.forEach { deleteTreeNoFollow(it) }
             cleaned = true
         }
         return Files.createTempDirectory(cacheDir.toPath(), "wl-").toFile()
@@ -56,7 +56,7 @@ internal object WaylandPreview {
                     var client: Process? = null
                     var audio: LinuxAudio? = null
                     try {
-                        if ((firefox || desktopArgs != null) && !DesktopBackend.shellControls(desktopArgs)) audio = manager.startAudio(directory)
+                        if (desktopArgs != DesktopBackend.wineArgs && (firefox || desktopArgs != null) && !DesktopBackend.shellControls(desktopArgs)) audio = manager.startAudio(directory)
                         val size = viewport.get()
                         val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs,
                             size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576)
@@ -89,7 +89,11 @@ internal object WaylandPreview {
                                 popupVisible.set(result and 256 != 0)
                                 frames.gles = result and 512 != 0
                             }
-                            if (event == 5) onCopy(takeText(handle).orEmpty()) else if (event > 1) onWindowAction(event)
+                            if (event == 5) onCopy(takeText(handle).orEmpty()) else if (event > 1) {
+                                // wineboot destroys its progress dialog before Notepad maps.
+                                // Follow the Wine process for termination, not individual surfaces.
+                                if (event != 4 || desktopArgs != DesktopBackend.wineArgs) onWindowAction(event)
+                            }
                             return event == 1
                         }
                         suspend fun syncWindow() {
@@ -102,6 +106,10 @@ internal object WaylandPreview {
                         syncWindow()
                         suspend fun checkClient() {
                             syncWindow()
+                            if (desktopArgs == DesktopBackend.wineArgs && !running.isAlive && running.exitValue() == 0) {
+                                onWindowAction(4)
+                                throw kotlinx.coroutines.CancellationException("Wine closed")
+                            }
                             check(running.isAlive) {
                                 val logFile = File(directory, "client.log")
                                 val log = if (desktopArgs == DesktopBackend.wevArgs) wevError.get() else if (logFile.isFile) logFile.inputStream().use {
@@ -112,6 +120,7 @@ internal object WaylandPreview {
                             }
                         }
                         val deadline = when {
+                            desktopArgs == DesktopBackend.wineArgs -> 240_000L
                             desktopArgs == DesktopBackend.wevArgs -> 30_000L
                             browser && manager.startingGpu(profileId) -> 90_000L
                             firefox -> 180_000L
@@ -163,7 +172,7 @@ internal object WaylandPreview {
                         }
                     }
                 } finally {
-                    directory.deleteRecursively()
+                    deleteTreeNoFollow(directory)
                 }
             }
             try {

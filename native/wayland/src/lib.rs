@@ -261,14 +261,15 @@ impl Dispatch<wl_surface::WlSurface, SurfaceState> for Compositor {
                         let popup = state.desktop.popups.iter_mut().find(|p| p.id == target.id());
                         let reuse = if popup.is_none() { state.base.take().map(|b| b.pixels) } else { None };
                         match Frame::read(data, reuse.unwrap_or_default()) {
-                            Ok(frame) => {
+                            Ok(mut frame) => {
                                 if let Some(p) = popup {
                                     if !p.closed {
                                         p.frame = Some(frame)
                                     }
                                 } else {
+                                    let (width, height) = state.desktop.apply_view(&surface.id(), &mut frame);
                                     state.base = Some(frame);
-                                    state.desktop.focus(&target, data.width, data.height);
+                                    state.desktop.focus(&target, width, height);
                                 }
                                 state.desktop.repaint = true;
                             }

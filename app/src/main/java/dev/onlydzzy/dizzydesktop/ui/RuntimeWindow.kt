@@ -106,8 +106,8 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                     if (!framePresented) {
                         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
                             Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                CircularProgressIndicator()
-                                Text(if (desktopArgs == DesktopBackend.wevArgs) "Подготовка wev и FEX… При первом запуске потребуется интернет (10,2 МБ)." else if (desktopArgs != null) "Запуск $initial…" else if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
+                                if (desktopArgs != DesktopBackend.wineArgs) CircularProgressIndicator()
+                                Text(if (desktopArgs == DesktopBackend.wineArgs) "Подготовка Wine и FEX… Первая загрузка около 125 МБ. Запуск занимает несколько минут. Диск C: временный. Сохраняйте документы в Z:\\home\\dizzy." else if (desktopArgs == DesktopBackend.wevArgs) "Подготовка wev и FEX… При первом запуске потребуется интернет (10,2 МБ)." else if (desktopArgs != null) "Запуск $initial…" else if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
                             }
                         }
                     }

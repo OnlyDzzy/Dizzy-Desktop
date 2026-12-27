@@ -41,20 +41,7 @@ internal class ProfileArchive(private val home: File, private val firefox: File 
         }
     }
 
-    private fun clear(dir: File) {
-        if (!Files.exists(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return
-        Files.walkFileTree(dir.toPath(), object : SimpleFileVisitor<Path>() {
-            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                Files.delete(file)
-                return FileVisitResult.CONTINUE
-            }
-            override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
-                if (exc != null) throw exc
-                Files.delete(dir)
-                return FileVisitResult.CONTINUE
-            }
-        })
-    }
+    private fun clear(dir: File) = deleteTreeNoFollow(dir)
 
     // A marker stays present until every new directory has been activated.
     // Previously absent targets are represented by empty directories.

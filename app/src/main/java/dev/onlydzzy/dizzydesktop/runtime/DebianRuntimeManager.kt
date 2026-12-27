@@ -391,7 +391,9 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     }.onFailure { android.util.Log.w("DizzyAudio", "PulseAudio unavailable", it) }.getOrNull()
 
     suspend fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576): Process {
-        val fex = args == DesktopBackend.x86GameArgs || args == DesktopBackend.wevArgs
+        val wine = args == DesktopBackend.wineArgs
+        val mounts = mutableListOf<String>()
+        val fex = wine || args == DesktopBackend.x86GameArgs || args == DesktopBackend.wevArgs
         if (DesktopBackend.isGame(args)) {
             val client = File(directory, args.last().substringAfterLast('/'))
             context.assets.open(client.name).use { input -> client.outputStream().use { input.copyTo(it) } }
@@ -411,6 +413,17 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                 commandBuilder(command, listOf("-b", "${session.absolutePath}:/tmp"), "libfoxproot.so")
             }
             prepareFex(context, directory, builder)
+            if (wine) {
+                prepareWine(context, directory, builder)
+                for (path in listOf("/usr/lib/x86_64-linux-gnu", "/usr/lib/wine", "/usr/share/wine", "/usr/share/X11/xkb")) {
+                    mounts += listOf("-b", "$directory/guest$path:$path")
+                }
+                mounts += listOf("-b", "$directory/guest/usr/lib64:/lib64", "-b", "$directory/run:/run/user/0")
+                env += listOf("FEX_ENV=LD_PRELOAD=/tmp/wine-memory.so", "WINEPREFIX=/tmp/prefix", "WINEDEBUG=-all,err+all",
+                    "WINESERVER=/usr/lib/wine/wineserver64", "WINELOADER=/usr/lib/wine/wine64",
+                    "WINEDLLOVERRIDES=mscoree,mshtml,winemenubuilder.exe=", "FONTCONFIG_FILE=/tmp/fonts.conf",
+                    "XKB_CONFIG_ROOT=/tmp/guest/usr/share/X11/xkb")
+            }
             if (args == DesktopBackend.wevArgs) {
                 prepareWev(context, directory, builder)
                 env += listOf("_STDBUF_O=L", "XKB_CONFIG_ROOT=/tmp/guest/usr/share/X11/xkb")
@@ -431,7 +444,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             env += listOf("GDK_BACKEND=wayland", "QT_QPA_PLATFORM=wayland")
         }
         val process = commandBuilder(env + args,
-            listOf("-b", "${directory.absolutePath}:/tmp", "-b", "${shm.absolutePath}:/dev/shm"),
+            listOf("-b", "${directory.absolutePath}:/tmp", "-b", "${shm.absolutePath}:/dev/shm") + mounts,
             "libfoxproot.so", user = x11)
         if (args != DesktopBackend.wevArgs) process.redirectOutput(File(directory, "client.log"))
         return process.start()

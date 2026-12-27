@@ -1,5 +1,5 @@
 diff --git a/src/syscall/enter.c b/src/syscall/enter.c
-index c46b6bc..1d74249 100644
+index c46b6bc..4b7786b 100644
 --- a/src/syscall/enter.c
 +++ b/src/syscall/enter.c
 @@ -2650,6 +2650,12 @@ int translate_syscall_enter(Tracee *tracee)
@@ -15,6 +15,34 @@ index c46b6bc..1d74249 100644
  	default:
  		/* Nothing to do. */
  		status = 0;
+@@ -2660,15 +2666,22 @@ int translate_syscall_enter(Tracee *tracee)
+ 		break;
+ 
+ 	case PR_execveat:
+-		if ((int) peek_reg(tracee, CURRENT, SYSARG_1) == AT_FDCWD) {
++		{
++			/* FEX uses execveat with an absolute path for Wine children.
++			 * Linux ignores dirfd for absolute paths. */
++			char name[PATH_MAX];
++			int fd = (int) peek_reg(tracee, CURRENT, SYSARG_1);
++			status = get_sysarg_path(tracee, name, SYSARG_2);
++			if (status < 0) break;
++			if (peek_reg(tracee, CURRENT, SYSARG_5) != 0 ||
++			    (fd != AT_FDCWD && name[0] != '/')) {
++				status = -ENOSYS;
++				break;
++			}
+ 			set_sysnum(tracee, PR_execve);
+ 			poke_reg(tracee, SYSARG_1, peek_reg(tracee, CURRENT, SYSARG_2));
+ 			poke_reg(tracee, SYSARG_2, peek_reg(tracee, CURRENT, SYSARG_3));
+ 			poke_reg(tracee, SYSARG_3, peek_reg(tracee, CURRENT, SYSARG_4));
+-		} else {
+-			note(tracee, ERROR, SYSTEM, "execveat() with non-AT_FDCWD fd is not currently supported");
+-			status = -ENOSYS;
+-			break;
+ 		}
+ 		status = translate_execve_enter(tracee);
+ 		break;
 diff --git a/src/syscall/exit.c b/src/syscall/exit.c
 index 3d16457..a777243 100644
 --- a/src/syscall/exit.c

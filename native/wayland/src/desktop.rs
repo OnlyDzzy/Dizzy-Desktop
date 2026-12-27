@@ -8,8 +8,10 @@ use wayland_server::protocol::{wl_keyboard, wl_pointer, wl_seat, wl_surface};
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
 mod popups;
+mod viewport;
 #[derive(Default)]
 pub(crate) struct Desktop {
+    views: HashMap<ObjectId, viewport::View>,
     children: HashMap<ObjectId, wl_surface::WlSurface>,
     outputs: Vec<wl_output::WlOutput>,
     roles: HashMap<ObjectId, Role>,
@@ -317,6 +319,7 @@ impl Desktop {
         }
     }
     pub fn remove(&mut self, id: ObjectId) {
+        self.views.remove(&id);
         self.children
             .retain(|child, parent| *child != id && parent.id() != id);
         self.roles.remove(&id);
@@ -332,6 +335,7 @@ impl Desktop {
 }
 
 pub(crate) fn register(display: &DisplayHandle) {
+    display.create_global::<Compositor, wayland_protocols::wp::viewporter::server::wp_viewporter::WpViewporter, _>(1, ());
     display.create_global::<Compositor, xdg_wm_base::XdgWmBase, _>(2, ());
     display.create_global::<Compositor, wl_seat::WlSeat, _>(8, ());
     display.create_global::<Compositor, wl_output::WlOutput, _>(3, ());

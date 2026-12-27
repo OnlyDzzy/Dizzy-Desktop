@@ -1,6 +1,8 @@
 package dev.onlydzzy.dizzydesktop.runtime
 
 internal object DesktopBackend {
+    const val wineName = "Блокнот · Wine x86-64"
+    val wineArgs = listOf("/tmp/usr/bin/FEX", "/usr/lib/wine/wine64", "notepad.exe")
     val gameArgs = listOf("/tmp/dizzy-game")
     val x86GameArgs = listOf("/tmp/usr/bin/FEX", "/tmp/dizzy-game-x86")
     const val benchmarkName = "FEX vs Box64"

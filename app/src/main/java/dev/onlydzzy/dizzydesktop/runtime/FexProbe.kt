@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import java.net.URI
 import java.security.MessageDigest
@@ -42,9 +43,56 @@ private val wevPackages = listOf(
         13168L, "580812a315b95943b02bacbfb844951d2aa346591c521b95e49afd4e137f877d"),
 )
 
+private val winePackages = listOf(
+    Package("libwine", "https://deb.debian.org/debian/pool/main/w/wine/libwine_10.0~repack-6_amd64.deb", 111365028L, "702c99d2fbaef2a4966667e0cdabd477ed1754c1b3b5d4476606eaf5fd6e1444"),
+    Package("wine64", "https://deb.debian.org/debian/pool/main/w/wine/wine64_10.0~repack-6_amd64.deb", 272800L, "4cdf8319d873c13210815c1aac18859a56ea21b0b2d35a3388dab881464ed488"),
+    Package("libc6", "https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.41-12+deb13u5_amd64.deb", 2850108L, "b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf"),
+    Package("libgcc-s1", "https://deb.debian.org/debian/pool/main/g/gcc-14/libgcc-s1_14.2.0-19_amd64.deb", 72772L, "3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150"),
+    Package("libfreetype6", "https://deb.debian.org/debian/pool/main/f/freetype/libfreetype6_2.13.3+dfsg-1+deb13u2_amd64.deb", 452256L, "b57a449c874f2cc126a48149daa27b8d1a8935fbf1609ccfe28ca1610d00ee29"),
+    Package("libbrotli1", "https://deb.debian.org/debian/pool/main/b/brotli/libbrotli1_1.1.0-2+deb13u1_amd64.deb", 303640L, "db46824c60fee46aff3cc0be3e5f736bc606cae669b1fb17516a41e8073251a9"),
+    Package("libpng16-16t64", "https://deb.debian.org/debian/pool/main/libp/libpng1.6/libpng16-16t64_1.6.48-1+deb13u6_amd64.deb", 283368L, "0f8034d1c2547760430c81e8d87e5d6acd533a3493c80cf76dbecd0343b6773c"),
+    Package("libbz2-1.0", "https://deb.debian.org/debian/pool/main/b/bzip2/libbz2-1.0_1.0.8-6_amd64.deb", 37912L, "cba4cda04244b5e481bb15524bc3c983a7d1b6f330013b9b381706a2fcb65310"),
+    Package("zlib1g", "https://deb.debian.org/debian/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb", 88720L, "8c27c342230503b73dfde629642c3b352e87b554e06d60cf58772f236a305ceb"),
+    Package("libwayland-cursor0", "https://deb.debian.org/debian/pool/main/w/wayland/libwayland-cursor0_1.23.1-3_amd64.deb", 11880L, "26fccae2b1228744de0cad6c688550b8d13cd4e8d4ccf0cfdae015634ece673f"),
+    Package("libfontconfig1", "https://deb.debian.org/debian/pool/main/f/fontconfig/libfontconfig1_2.15.0-2.3_amd64.deb", 391576L, "7ae91ec59857cc8e375eb2bdd371a4a69daea38f7787d06d474a847867d852b1"),
+    Package("libexpat1", "https://deb.debian.org/debian/pool/main/e/expat/libexpat1_2.9.0-1~deb13u1_amd64.deb", 125744L, "feff874772cae904ae4d24e917b35664952bec4b4ae9100a4edda5a7fa746832"),
+    Package("libz-mingw-w64", "https://deb.debian.org/debian/pool/main/libz/libz-mingw-w64/libz-mingw-w64_1.3.1+dfsg-2_all.deb", 158548L, "c4e6d6bfabe8b6d12c797736a3d762d83513b49f488d1aaf61d4526387a2dd3e"),
+    Package("libwayland-egl1", "https://deb.debian.org/debian/pool/main/w/wayland/libwayland-egl1_1.23.1-3_amd64.deb", 5860L, "7c5c3429028b39b9432792db08cb218c43891df439ebc648b83ebee676a80ec5"),
+    Package("libxkbregistry0", "https://deb.debian.org/debian/pool/main/libx/libxkbcommon/libxkbregistry0_1.7.0-2_amd64.deb", 15660L, "e9b5a7051efa2b299348b4f6b1ebc1416f2523c4224af495d9cca4adbb22183a"),
+    Package("libxml2", "https://deb.debian.org/debian/pool/main/libx/libxml2/libxml2_2.12.7+dfsg+really2.9.14-2.1+deb13u3_amd64.deb", 699724L, "e0c6b63ce4602a036a526f60fe5e6c1586710688058d98fc1001b9b3147b7efd"),
+    Package("liblzma5", "https://deb.debian.org/debian/pool/main/x/xz-utils/liblzma5_5.8.1-1+deb13u2_amd64.deb", 309696L, "b38acab30f295bf1066a6632e31cbd0a1980f2924b38040cda131d5dea5384ec"),
+    Package("fonts-wine", "https://deb.debian.org/debian/pool/main/w/wine/fonts-wine_10.0~repack-6_all.deb", 194520L, "23ea26a992ed7b4577334441c14b2e4b0d95966fbcf87167adfb57f73b29d8d4"),
+    Package("fonts-dejavu-core", "https://deb.debian.org/debian/pool/main/f/fonts-dejavu/fonts-dejavu-core_2.37-8_all.deb", 840460L, "86635b3d25b3655fc11cb3ecc3af59f0bf19643b02b94f2de48bd10253cdba12"),
+    Package("libunwind8", "https://deb.debian.org/debian/pool/main/libu/libunwind/libunwind8_1.8.1-0.1_amd64.deb", 56252L, "db21a86dd05c93413f0ef36282a9c64d32410d240f332273a53be1408bec1f62"),
+) + wevPackages.filter { it.name in setOf("libffi8", "libxkbcommon0", "libwayland-client0", "xkb-data") }
+
+internal suspend fun prepareWine(context: Context, session: File, builder: (File, List<String>) -> ProcessBuilder) {
+    check(session.usableSpace > 1150L * 1024 * 1024) { "Для Блокнота нужно 1,2 ГБ свободного места" }
+    fexCacheLock.withLock { unpack(context, session, builder, winePackages, "/tmp/guest") }
+    context.assets.open("wine-memory.so").use { input ->
+        File(session, "wine-memory.so").outputStream().use { input.copyTo(it) }
+    }
+    val usr = File(session, "guest/usr")
+    val zlib = File(usr, "x86_64-w64-mingw32/lib/zlib1.dll")
+    zlib.copyTo(File(usr, "lib/x86_64-linux-gnu/wine/x86_64-windows/zlib1.dll"))
+    zlib.copyTo(File(session, "prefix/drive_c/windows/system32/zlib1.dll"))
+    File(usr, "lib/wine/wineserver64").copyTo(File(usr, "lib/wine/wineserver"), overwrite = true).setExecutable(true)
+    File(session, "run").mkdir()
+    File(session, "fonts.conf").writeText("""<fontconfig><dir>/tmp/guest/usr/share/fonts</dir><dir>/usr/share/wine/fonts</dir><cachedir>/tmp/font-cache</cachedir></fontconfig>""")
+}
+
 private fun File.verified(pkg: Package): Boolean {
     if (length() != pkg.size) return false
-    val hash = MessageDigest.getInstance("SHA-256").digest(readBytes())
+    val digest = MessageDigest.getInstance("SHA-256")
+    inputStream().buffered().use { input ->
+        val buffer = ByteArray(65536)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            digest.update(buffer, 0, n)
+        }
+    }
+    val hash = digest.digest()
     return hash.joinToString("") { "%02x".format(it) } == pkg.sha
 }
 
@@ -65,43 +113,60 @@ internal suspend fun prepareWev(context: Context, session: File, builder: (File,
     fexCacheLock.withLock { unpack(context, session, builder, wevPackages, "/tmp/guest") }
 }
 
+private suspend fun download(pkg: Package, archive: File) {
+    val connection = URI(pkg.url).toURL().openConnection() as HttpsURLConnection
+    try {
+        connection.connectTimeout = 15000
+        connection.readTimeout = 60000
+        check(connection.responseCode == 200) { "${pkg.name} · HTTP ${connection.responseCode}" }
+        connection.inputStream.use { input -> archive.outputStream().use { out ->
+            val buffer = ByteArray(65536)
+            var total = 0L
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val n = input.read(buffer)
+                if (n < 0) break
+                total += n
+                check(total <= pkg.size) { "Неверный размер пакета ${pkg.name}" }
+                out.write(buffer, 0, n)
+            }
+        } }
+    } finally { connection.disconnect() }
+}
+
 private suspend fun unpack(context: Context, session: File, builder: (File, List<String>) -> ProcessBuilder,
                            packages: List<Package>, destination: String) = coroutineScope {
+    val downloads = kotlinx.coroutines.sync.Semaphore(4)
     val archives = packages.map { pkg -> async {
         val cache = pkg.cache(context)
         val archive = File(session, "${pkg.name}.deb")
         if (cache.verified(pkg)) cache.copyTo(archive)
-        else {
-            val connection = URI(pkg.url).toURL().openConnection() as HttpsURLConnection
+        else downloads.withPermit {
             try {
-                connection.connectTimeout = 15000
-                connection.readTimeout = 30000
-                check(connection.responseCode == 200) { "${pkg.name} · HTTP ${connection.responseCode}" }
-                connection.inputStream.use { input -> archive.outputStream().use { out ->
-                    val buffer = ByteArray(65536)
-                    var total = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        total += n
-                        check(total <= pkg.size) { "Неверный размер пакета ${pkg.name}" }
-                        out.write(buffer, 0, n)
-                    }
-                } }
-            } finally { connection.disconnect() }
+                download(pkg, archive)
+            } catch (e: java.io.IOException) {
+                currentCoroutineContext().ensureActive()
+                kotlinx.coroutines.delay(1000)
+                download(pkg, archive)
+            }
         }
         check(archive.verified(pkg)) { "Не совпала контрольная сумма ${pkg.name}" }
         archive
     } }.awaitAll()
+    if (packages === winePackages) File(session, "guest").mkdir()
     for ((pkg, archive) in packages.zip(archives)) {
-        val selected = when (pkg.name) {
+        val selected = if (packages === winePackages && pkg.name == "libc6") emptyList() else when (pkg.name) {
             "coreutils" -> listOf("./usr/libexec/coreutils/libstdbuf.so")
             "libc6" -> listOf("./usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", "./usr/lib/x86_64-linux-gnu/libc.so.6")
-            "xkb-data" -> listOf("keycodes", "compat", "types", "symbols").map { "./usr/share/X11/xkb/$it" }
+            "xkb-data" -> listOf("keycodes", "compat", "types", "symbols", "rules").map { "./usr/share/X11/xkb/$it" }
             else -> emptyList()
         }
-        val command = if (selected.isEmpty()) {
+        val command = if (pkg.name == "libwine") {
+            // Omit Direct3D, media and development components for the Notepad test.
+            listOf("/bin/sh", "-ec",
+                """dpkg-deb --fsys-tarfile "$1" | tar -b 256 -C "$2" -xf - --exclude='mshtml.dll' --exclude='wined3d.dll' --exclude='winedbg.exe' --exclude='msvc*1*.dll' --exclude='d3d*.dll' --exclude='msvcp*.dll' --exclude='msxml*.dll' --exclude='opengl32.dll' --exclude='d2d1.dll' --exclude='dx*.dll' --exclude='vcomp*.dll' --exclude='mf*.dll' --exclude='wmv*.dll' """,
+                "extract", "/tmp/libwine.deb", destination)
+        } else if (selected.isEmpty()) {
             listOf("/usr/bin/dpkg-deb", "-x", "/tmp/${archive.name}", destination)
         } else {
             // Pass paths as positional parameters. Keep unrelated CLI tools out of the guest.
@@ -117,12 +182,13 @@ private suspend fun unpack(context: Context, session: File, builder: (File, List
 
 private suspend fun runFexStep(session: File, builder: (File, List<String>) -> ProcessBuilder,
     stage: String, vararg args: String, requireMarker: Boolean = false) {
+    val seconds = if ("/tmp/libwine.deb" in args) 360 else 15
     val log = File(session, "output")
     val process = builder(session, listOf("/usr/bin/env", "HOME=/tmp", "TMPDIR=/tmp",
-        "XDG_RUNTIME_DIR=/tmp", "FEX_ROOTFS=/", "/usr/bin/timeout", "-k", "2", "15") + args)
+        "XDG_RUNTIME_DIR=/tmp", "FEX_ROOTFS=/", "/usr/bin/timeout", "-k", "2", seconds.toString()) + args)
         .redirectOutput(log).start()
     try {
-        val deadline = SystemClock.elapsedRealtime() + 25000
+        val deadline = SystemClock.elapsedRealtime() + seconds * 1000L + 10000
         while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
             currentCoroutineContext().ensureActive()
             check(SystemClock.elapsedRealtime() < deadline) { "$stage · превышено время ожидания" }

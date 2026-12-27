@@ -100,6 +100,7 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                         val args = when (target) {
                             "Firefox ESR" -> null
                             DesktopBackend.benchmarkName -> null
+                            DesktopBackend.wineName -> DesktopBackend.wineArgs
                             DesktopBackend.wevName -> DesktopBackend.wevArgs
                             "Dizzy x86-64 · FEX" -> DesktopBackend.x86GameArgs
                             "Dizzy GPU Test Game" -> DesktopBackend.gameArgs

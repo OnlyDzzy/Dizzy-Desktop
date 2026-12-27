@@ -19,6 +19,7 @@ internal object WaylandPreview {
     private val nativeLibrary = lazy { System.loadLibrary("dizzy_wayland") }
 
     private val clearStaleSessions = lazy { Regex("wl-[0-9]+") }
+    private val wineLock = kotlinx.coroutines.sync.Mutex()
     private var cleaned = false
 
     @Synchronized
@@ -47,6 +48,7 @@ internal object WaylandPreview {
     ) =
         withContext(Dispatchers.IO) {
             nativeLibrary.value
+            val wine = DesktopBackend.isWine(desktopArgs)
             val browser = firefox && desktopArgs == null
             suspend fun runSession(allowGpu: Boolean) {
                 val directory = sessionDirectory(cacheDir)
@@ -56,7 +58,7 @@ internal object WaylandPreview {
                     var client: Process? = null
                     var audio: LinuxAudio? = null
                     try {
-                        if (desktopArgs != DesktopBackend.wineArgs && (firefox || desktopArgs != null) && !DesktopBackend.shellControls(desktopArgs)) audio = manager.startAudio(directory)
+                        if (!wine && (firefox || desktopArgs != null) && !DesktopBackend.shellControls(desktopArgs)) audio = manager.startAudio(directory)
                         val size = viewport.get()
                         val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs,
                             size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576)
@@ -90,9 +92,9 @@ internal object WaylandPreview {
                                 frames.gles = result and 512 != 0
                             }
                             if (event == 5) onCopy(takeText(handle).orEmpty()) else if (event > 1) {
-                                // wineboot destroys its progress dialog before Notepad maps.
+                                // wineboot destroys its progress dialog before the application maps.
                                 // Follow the Wine process for termination, not individual surfaces.
-                                if (event != 4 || desktopArgs != DesktopBackend.wineArgs) onWindowAction(event)
+                                if (event != 4 || !wine) onWindowAction(event)
                             }
                             return event == 1
                         }
@@ -106,7 +108,7 @@ internal object WaylandPreview {
                         syncWindow()
                         suspend fun checkClient() {
                             syncWindow()
-                            if (desktopArgs == DesktopBackend.wineArgs && !running.isAlive && running.exitValue() == 0) {
+                            if (wine && !running.isAlive && running.exitValue() == 0) {
                                 onWindowAction(4)
                                 throw kotlinx.coroutines.CancellationException("Wine closed")
                             }
@@ -120,7 +122,7 @@ internal object WaylandPreview {
                             }
                         }
                         val deadline = when {
-                            desktopArgs == DesktopBackend.wineArgs -> 240_000L
+                            wine -> 420_000L
                             desktopArgs == DesktopBackend.wevArgs -> 30_000L
                             browser && manager.startingGpu(profileId) -> 90_000L
                             firefox -> 180_000L
@@ -176,7 +178,8 @@ internal object WaylandPreview {
                 }
             }
             try {
-                runSession(true)
+                if (wine) check(wineLock.tryLock()) { "Сначала закройте другое приложение Wine" }
+                try { runSession(true) } finally { if (wine) wineLock.unlock() }
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (!browser || !manager.startingGpu(profileId)) throw e

@@ -89,8 +89,8 @@ android {
         applicationId = "dev.onlydzzy.dizzydesktop"
         minSdk = 30
         targetSdk = 36
-        versionCode = 49
-        versionName = "0.1.47"
+        versionCode = 50
+        versionName = "0.1.48"
         buildConfigField("boolean", "TEST_LVP", providers.gradleProperty("dizzyTestLvp").isPresent.toString())
     }
 

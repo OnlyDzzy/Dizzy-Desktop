@@ -391,7 +391,11 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     }.onFailure { android.util.Log.w("DizzyAudio", "PulseAudio unavailable", it) }.getOrNull()
 
     suspend fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576): Process {
-        val wine = args == DesktopBackend.wineArgs
+        val wine = DesktopBackend.isWine(args)
+        if (wine && args != DesktopBackend.wineArgs) {
+            val parts = args.last().removePrefix(WINE_HOME).split('/')
+            check(files.wineCommand(parts.dropLast(1), parts.last()) == args)
+        }
         val mounts = mutableListOf<String>()
         val fex = wine || args == DesktopBackend.x86GameArgs || args == DesktopBackend.wevArgs
         if (DesktopBackend.isGame(args)) {
@@ -412,13 +416,15 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             val builder = { session: File, command: List<String> ->
                 commandBuilder(command, listOf("-b", "${session.absolutePath}:/tmp"), "libfoxproot.so")
             }
-            prepareFex(context, directory, builder)
+            if (!wine) prepareFex(context, directory, builder)
             if (wine) {
-                prepareWine(context, directory, builder)
+                val prefix = File(context.filesDir, "linux/wine-prefix")
+                val runtime = prepareWine(context, directory, prefix, builder)
+                mounts += listOf("-b", "$runtime/usr:/tmp/usr", "-b", "$runtime/guest:/tmp/guest", "-b", "$prefix:/tmp/prefix")
                 for (path in listOf("/usr/lib/x86_64-linux-gnu", "/usr/lib/wine", "/usr/share/wine", "/usr/share/X11/xkb")) {
-                    mounts += listOf("-b", "$directory/guest$path:$path")
+                    mounts += listOf("-b", "$runtime/guest$path:$path")
                 }
-                mounts += listOf("-b", "$directory/guest/usr/lib64:/lib64", "-b", "$directory/run:/run/user/0")
+                mounts += listOf("-b", "$runtime/guest/usr/lib64:/lib64", "-b", "$directory/run:/run/user/0")
                 env += listOf("FEX_ENV=LD_PRELOAD=/tmp/wine-memory.so", "WINEPREFIX=/tmp/prefix", "WINEDEBUG=-all,err+all",
                     "WINESERVER=/usr/lib/wine/wineserver64", "WINELOADER=/usr/lib/wine/wine64",
                     "WINEDLLOVERRIDES=mscoree,mshtml,winemenubuilder.exe=", "FONTCONFIG_FILE=/tmp/fonts.conf",

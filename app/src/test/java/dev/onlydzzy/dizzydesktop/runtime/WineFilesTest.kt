@@ -1,0 +1,58 @@
+package dev.onlydzzy.dizzydesktop.runtime
+
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import org.junit.Assert.*
+import org.junit.Test
+
+class WineFilesTest {
+    private fun temp(block: (File) -> Unit) {
+        val root = Files.createTempDirectory("winefiles").toFile()
+        try { block(root) } finally { deleteTreeNoFollow(root) }
+    }
+
+    private fun exe(machine: Int = 0x8664, flags: Int = 2) =
+        ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(0, 0x5a4d)
+            putInt(60, 128)
+            putInt(128, 0x4550)
+            putShort(132, machine.toShort())
+            putShort(148, 112)
+            putShort(150, flags.toShort())
+            putShort(152, 0x20b)
+        }.array()
+
+    @Test fun executableUsesOneArgument() = temp { root ->
+        val dir = File(root, "Мои программы").apply { mkdir() }
+        val name = "Test & calc.ExE"
+        File(dir, name).writeBytes(exe())
+        val args = ProfileStorage(root).wineCommand(listOf(dir.name), name)
+        assertTrue(DesktopBackend.isWine(args))
+        assertEquals(3, args.size)
+        assertEquals("/home/dizzy/Мои программы/Test & calc.ExE", args.last())
+    }
+
+    @Test fun rejectInvalidExecutables() = temp { root ->
+        val storage = ProfileStorage(root)
+        for (bytes in listOf(exe(0x14c), exe(0xaa64), exe(flags = 0x2002), ByteArray(12), exe().copyOf(150))) {
+            File(root, "test.exe").writeBytes(bytes)
+            assertThrows(IllegalArgumentException::class.java) { storage.wineCommand(emptyList(), "test.exe") }
+        }
+        assertThrows(IllegalArgumentException::class.java) { storage.wineCommand(listOf(".."), "test.exe") }
+    }
+
+    @Test fun repeatedSetupPreservesRegistryAndDrive() = temp { root ->
+        val prefix = File(root, "prefix")
+        val dll = File(root, "zlib1.dll").apply { writeText("original") }
+        prepareWinePrefix(prefix, dll)
+        val reg = File(prefix, "user.reg").apply { writeText("settings") }
+        val doc = File(prefix, "drive_c/doc.txt").apply { writeText("document") }
+        dll.writeText("replacement")
+        prepareWinePrefix(prefix, dll)
+        assertEquals("settings", reg.readText())
+        assertEquals("document", doc.readText())
+        assertEquals("original", File(prefix, "drive_c/windows/system32/zlib1.dll").readText())
+    }
+}

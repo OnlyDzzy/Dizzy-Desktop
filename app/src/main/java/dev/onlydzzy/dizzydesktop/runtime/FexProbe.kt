@@ -66,19 +66,31 @@ private val winePackages = listOf(
     Package("libunwind8", "https://deb.debian.org/debian/pool/main/libu/libunwind/libunwind8_1.8.1-0.1_amd64.deb", 56252L, "db21a86dd05c93413f0ef36282a9c64d32410d240f332273a53be1408bec1f62"),
 ) + wevPackages.filter { it.name in setOf("libffi8", "libxkbcommon0", "libwayland-client0", "xkb-data") }
 
-internal suspend fun prepareWine(context: Context, session: File, builder: (File, List<String>) -> ProcessBuilder) {
-    check(session.usableSpace > 1150L * 1024 * 1024) { "Для Блокнота нужно 1,2 ГБ свободного места" }
-    fexCacheLock.withLock { unpack(context, session, builder, winePackages, "/tmp/guest") }
+internal suspend fun prepareWine(context: Context, session: File, prefix: File,
+    builder: (File, List<String>) -> ProcessBuilder): File {
+    val runtime = File(context.filesDir, "linux/wine10-fex-v1")
+    if (!runtime.isDirectory) {
+        check(session.usableSpace > 1150L * 1024 * 1024) { "Для Wine нужно 1,2 ГБ свободного места" }
+        prepareFex(context, session, builder)
+        fexCacheLock.withLock { unpack(context, session, builder, winePackages, "/tmp/guest") }
+        val usr = File(session, "guest/usr")
+        File(usr, "x86_64-w64-mingw32/lib/zlib1.dll").copyTo(
+            File(usr, "lib/x86_64-linux-gnu/wine/x86_64-windows/zlib1.dll"))
+        check(File(usr, "lib/wine/wineserver64").copyTo(
+            File(usr, "lib/wine/wineserver"), overwrite = true).setExecutable(true))
+        // Publish both trees together, only after every package was verified.
+        val stage = File(session, "runtime").apply { check(mkdir()) }
+        for (name in listOf("usr", "guest")) check(File(session, name).renameTo(File(stage, name)))
+        check(stage.renameTo(runtime)) { "Не удалось сохранить Wine" }
+        winePackages.filterNot { it in wevPackages }.forEach { it.cache(context).delete() }
+    }
+    prepareWinePrefix(prefix, File(runtime, "guest/usr/x86_64-w64-mingw32/lib/zlib1.dll"))
     context.assets.open("wine-memory.so").use { input ->
         File(session, "wine-memory.so").outputStream().use { input.copyTo(it) }
     }
-    val usr = File(session, "guest/usr")
-    val zlib = File(usr, "x86_64-w64-mingw32/lib/zlib1.dll")
-    zlib.copyTo(File(usr, "lib/x86_64-linux-gnu/wine/x86_64-windows/zlib1.dll"))
-    zlib.copyTo(File(session, "prefix/drive_c/windows/system32/zlib1.dll"))
-    File(usr, "lib/wine/wineserver64").copyTo(File(usr, "lib/wine/wineserver"), overwrite = true).setExecutable(true)
-    File(session, "run").mkdir()
+    for (name in listOf("usr", "guest", "prefix", "run")) File(session, name).mkdir()
     File(session, "fonts.conf").writeText("""<fontconfig><dir>/tmp/guest/usr/share/fonts</dir><dir>/usr/share/wine/fonts</dir><cachedir>/tmp/font-cache</cachedir></fontconfig>""")
+    return runtime
 }
 
 private fun File.verified(pkg: Package): Boolean {
@@ -162,9 +174,9 @@ private suspend fun unpack(context: Context, session: File, builder: (File, List
             else -> emptyList()
         }
         val command = if (pkg.name == "libwine") {
-            // Omit Direct3D, media and development components for the Notepad test.
+            // Keep msvcp60 for portable editors. Skip larger graphics and media components.
             listOf("/bin/sh", "-ec",
-                """dpkg-deb --fsys-tarfile "$1" | tar -b 256 -C "$2" -xf - --exclude='mshtml.dll' --exclude='wined3d.dll' --exclude='winedbg.exe' --exclude='msvc*1*.dll' --exclude='d3d*.dll' --exclude='msvcp*.dll' --exclude='msxml*.dll' --exclude='opengl32.dll' --exclude='d2d1.dll' --exclude='dx*.dll' --exclude='vcomp*.dll' --exclude='mf*.dll' --exclude='wmv*.dll' """,
+                """dpkg-deb --fsys-tarfile "$1" | tar -b 256 -C "$2" -xf - --exclude='mshtml.dll' --exclude='wined3d.dll' --exclude='winedbg.exe' --exclude='msvc*1*.dll' --exclude='d3d*.dll' --exclude='msvcp[789]*.dll' --exclude='msxml*.dll' --exclude='opengl32.dll' --exclude='d2d1.dll' --exclude='dx*.dll' --exclude='vcomp*.dll' --exclude='mf*.dll' --exclude='wmv*.dll' """,
                 "extract", "/tmp/libwine.deb", destination)
         } else if (selected.isEmpty()) {
             listOf("/usr/bin/dpkg-deb", "-x", "/tmp/${archive.name}", destination)

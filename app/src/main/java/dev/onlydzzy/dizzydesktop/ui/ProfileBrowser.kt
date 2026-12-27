@@ -20,7 +20,7 @@ import dev.onlydzzy.dizzydesktop.runtime.*
 import kotlinx.coroutines.*
 
 @Composable
-internal fun ProfileBrowser(manager: DebianRuntimeManager) {
+internal fun ProfileBrowser(manager: DebianRuntimeManager, launchWine: (List<String>) -> Unit) {
     val context = LocalContext.current
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
@@ -30,6 +30,7 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager) {
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
+    var executable by remember { mutableStateOf<String?>(null) }
     var newFolder by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(path, refresh) {
@@ -91,6 +92,8 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager) {
                         if (entry.directory) {
                             path = path + entry.name
                             status = ""
+                        } else if (entry.name.endsWith(".exe", true)) {
+                            executable = entry.name
                         } else {
                             selected = entry.name
                             exporter.launch(entry.name)
@@ -98,12 +101,29 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager) {
                     }.padding(horizontal=8.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
                         Glyph(if(entry.directory) 1 else 3, MaterialTheme.colorScheme.secondary, 20.dp)
                         Text(entry.name,Modifier.weight(1f).padding(horizontal=8.dp),maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Text(if(entry.directory) "›" else Formatter.formatShortFileSize(context,entry.size)+"  ·  В Android",
+                        Text(if(entry.directory) "›" else if(entry.name.endsWith(".exe", true)) "Запустить · Wine" else Formatter.formatShortFileSize(context,entry.size)+"  ·  В Android",
                             color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium)
                     }
                 }
             }
         }
+    }
+    executable?.let { name ->
+        AlertDialog(onDismissRequest = { executable = null }, title = { Text(name, maxLines = 2) },
+            text = { Text("Запускайте только доверенные EXE x86-64. Программа получит доступ к файлам профиля и диску C. Настройки Wine сохраняются.") },
+            confirmButton = { TextButton(onClick = {
+                executable = null
+                runOperation { parts, storage ->
+                    check(manager.installed()) { "Сначала установите Debian" }
+                    val args = storage.wineCommand(parts, name)
+                    withContext(Dispatchers.Main) { launchWine(args) }
+                    ""
+                }
+            }) { Text("Запустить в Wine") } },
+            dismissButton = {
+                TextButton(onClick = { executable = null; selected = name; exporter.launch(name) }) { Text("В Android") }
+                TextButton(onClick = { executable = null }) { Text("Отмена") }
+            })
     }
     newFolder?.let { name ->
         AlertDialog(onDismissRequest={ newFolder=null }, title={ Text("Новая папка") },

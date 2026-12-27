@@ -97,7 +97,7 @@ internal class WindowStack(
         val other = peer
         val profile = if (name == "Firefox ESR" && other != null &&
             other.tasks.any { it.name == name && it.profileId == profileId }) other.profileId else profileId
-        val task = tasks.find { it.name == name } ?: DesktopTask(name,args,tasks.size,profile).also {
+        val task = tasks.find { it.name == name && (!dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.isWine(args) || it.args == args) } ?: DesktopTask(name,args,tasks.size,profile).also {
             it.space = space
             tasks.add(it)
             if (name == "Firefox ESR") browserChanged(true)

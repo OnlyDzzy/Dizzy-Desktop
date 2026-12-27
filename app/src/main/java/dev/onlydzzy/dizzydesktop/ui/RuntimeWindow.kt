@@ -33,7 +33,7 @@ private fun StepRow(number: Int, active: Int, label: String) {
 @Composable
 internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: List<String>?, russian: Boolean, toggleLayout: () -> Unit, active: Boolean, manager: DebianRuntimeManager, launchApp: (String) -> Unit, exclusive: Boolean, task: DesktopTask, stack: WindowStack, updateApps: (Map<String,List<String>>) -> Unit) {
     if (initial == "Files") {
-        ProfileBrowser(manager)
+        ProfileBrowser(manager) { args -> stack.open(args.last().substringAfterLast('/') + " · Wine", args) }
         return
     }
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -106,8 +106,8 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                     if (!framePresented) {
                         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
                             Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                if (desktopArgs != DesktopBackend.wineArgs) CircularProgressIndicator()
-                                Text(if (desktopArgs == DesktopBackend.wineArgs) "Подготовка Wine и FEX… Первая загрузка около 125 МБ. Запуск занимает несколько минут. Диск C: временный. Сохраняйте документы в Z:\\home\\dizzy." else if (desktopArgs == DesktopBackend.wevArgs) "Подготовка wev и FEX… При первом запуске потребуется интернет (10,2 МБ)." else if (desktopArgs != null) "Запуск $initial…" else if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
+                                if (!DesktopBackend.isWine(desktopArgs)) CircularProgressIndicator()
+                                Text(if (DesktopBackend.isWine(desktopArgs)) "Запуск Wine и FEX… При первой подготовке потребуется около 125 МБ трафика и несколько минут. Диск C и настройки сохраняются." else if (desktopArgs == DesktopBackend.wevArgs) "Подготовка wev и FEX… При первом запуске потребуется интернет (10,2 МБ)." else if (desktopArgs != null) "Запуск $initial…" else if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
                             }
                         }
                     }

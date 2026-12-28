@@ -29,7 +29,14 @@ struct Session {
     compositor: Compositor,
 }
 
+struct WineLayer {
+    surface: wl_surface::WlSurface,
+    size: (usize, usize),
+    frame: Option<Frame>,
+}
+
 struct Compositor {
+    wine: Option<Vec<WineLayer>>,
     window: Option<Window>,
     base: Option<Frame>,
     presented: bool,
@@ -37,6 +44,71 @@ struct Compositor {
     desktop: desktop::Desktop,
     clipboard: clipboard::Clipboard,
     active: bool,
+}
+
+impl Compositor {
+    // Use the same centered rectangle for drawing and hit testing.
+    fn dialog(&self) -> Option<(&Frame, usize, usize)> {
+        let stack = self.wine.as_ref()?;
+        let owner = stack.get(stack.len().checked_sub(2)?)?.frame.as_ref()?;
+        let child = self.base.as_ref()?;
+        if child.width > owner.width || child.height > owner.height { return None; }
+        Some((owner, (owner.width-child.width)/2, (owner.height-child.height)/2))
+    }
+
+    fn pointer(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        let Some((owner, left, top)) = self.dialog() else { return Some((x,y)) };
+        let child = self.base.as_ref()?;
+        let u = (x * owner.width as f32 - left as f32) / child.width as f32;
+        let v = (y * owner.height as f32 - top as f32) / child.height as f32;
+        ((0.0..1.0).contains(&u) && (0.0..1.0).contains(&v)).then_some((u,v))
+    }
+
+    fn overlay(&self, pixels: &[u8]) -> Option<Frame> {
+        let (owner, left, top) = self.dialog()?;
+        let child = self.base.as_ref()?;
+        let mut frame = Frame { width: owner.width, height: owner.height,
+            pixels: owner.pixels.clone(), alpha: false };
+        for (i,row) in pixels.chunks_exact(child.width*4).enumerate() {
+            let start = ((top+i)*frame.width + left)*4;
+            frame.pixels[start..start+row.len()].copy_from_slice(row);
+        }
+        Some(frame)
+    }
+
+    // Wine maps owned dialogs as separate top levels in a single Android task.
+    // Repainting a covered owner must not activate it or replace the dialog.
+    fn map_frame(&mut self, surface: wl_surface::WlSurface, frame: Frame, size: (usize, usize)) {
+        if let Some(stack) = &mut self.wine {
+            if let Some(i) = stack.iter().position(|l| l.surface == surface) {
+                stack[i].size = size;
+                if i + 1 < stack.len() {
+                    stack[i].frame = Some(frame);
+                    return;
+                }
+            } else {
+                if let Some(owner) = stack.last_mut() {
+                    owner.frame = self.base.take();
+                }
+                stack.push(WineLayer { surface: surface.clone(), size, frame: None });
+            }
+        }
+        self.base = Some(frame);
+        self.desktop.focus(&surface, size.0, size.1);
+    }
+
+    fn unmap_wine(&mut self, id: &wayland_server::backend::ObjectId) {
+        let Some(stack) = &mut self.wine else { return };
+        let Some(i) = stack.iter().position(|l| l.surface.id() == *id) else { return };
+        stack.remove(i);
+        if i != stack.len() { return; }
+        self.base = None;
+        if let Some(owner) = stack.last_mut() {
+            self.base = owner.frame.take();
+            self.desktop.focus(&owner.surface, owner.size.0, owner.size.1);
+            self.desktop.repaint = true;
+        }
+    }
 }
 
 struct Pool(std::fs::File);
@@ -51,6 +123,7 @@ struct Buffer {
 
 #[derive(Default)]
 struct Pending {
+    detach: bool,
     buffer: Option<wl_buffer::WlBuffer>,
     callbacks: Vec<wl_callback::WlCallback>,
 }
@@ -232,6 +305,7 @@ impl Dispatch<wl_surface::WlSurface, SurfaceState> for Compositor {
         surface: &wl_surface::WlSurface,
         _: &SurfaceState,
     ) {
+        state.unmap_wine(&surface.id());
         state.desktop.remove(surface.id());
     }
 
@@ -246,20 +320,30 @@ impl Dispatch<wl_surface::WlSurface, SurfaceState> for Compositor {
     ) {
         let mut pending = data.lock().unwrap();
         match request {
-            wl_surface::Request::Attach { buffer, .. } => pending.buffer = buffer,
+            wl_surface::Request::Attach { buffer, .. } => {
+                pending.detach = buffer.is_none();
+                pending.buffer = buffer;
+            }
             wl_surface::Request::Frame { callback } => {
                 pending.callbacks.push(init.init(callback, ()))
             }
             wl_surface::Request::Commit => {
+                if std::mem::take(&mut pending.detach) {
+                    state.unmap_wine(&surface.id());
+                }
                 let configured = state.desktop.commit(surface, pending.buffer.is_some());
-                let target = state
-                    .desktop
-                    .display_surface(surface)
-                    .filter(|s| configured || s.id() != surface.id());
+                // DXVK can create a swapchain child without ever presenting it.
+                // Keep accepting GDI updates on the configured Wine owner.
+                let target = if configured && state.wine.is_some() {
+                    Some(surface.clone())
+                } else {
+                    state.desktop.display_surface(surface)
+                        .filter(|s| configured || s.id() != surface.id())
+                };
                 if let Some(buffer) = pending.buffer.take().filter(Resource::is_alive) {
                     if let (Some(data), Some(target)) = (buffer.data::<Buffer>(), target) {
                         let popup = state.desktop.popups.iter_mut().find(|p| p.id == target.id());
-                        let reuse = if popup.is_none() { state.base.take().map(|b| b.pixels) } else { None };
+                        let reuse = if popup.is_none() && state.wine.is_none() { state.base.take().map(|b| b.pixels) } else { None };
                         match Frame::read(data, reuse.unwrap_or_default()) {
                             Ok(mut frame) => {
                                 if let Some(p) = popup {
@@ -268,8 +352,7 @@ impl Dispatch<wl_surface::WlSurface, SurfaceState> for Compositor {
                                     }
                                 } else {
                                     let (width, height) = state.desktop.apply_view(&surface.id(), &mut frame);
-                                    state.base = Some(frame);
-                                    state.desktop.focus(&target, width, height);
+                                    state.map_frame(target, frame, (width, height));
                                 }
                                 state.desktop.repaint = true;
                             }
@@ -438,6 +521,7 @@ fn new_session(path: &Path) -> Result<Session, Box<dyn std::error::Error>> {
         compositor: Compositor {
             window: None,
             base: None,
+            wine: path.with_file_name("wine-session").exists().then(Vec::new),
             presented: false,
             started: std::time::Instant::now(),
             desktop: desktop::Desktop::default(),
@@ -542,12 +626,13 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
         }
         session.compositor.clipboard.tick(session.compositor.active);
         if kind >= 0 || matches!(kind, -4 | -5 | -6) {
-            session.compositor.desktop.input(
-                kind,
-                tap_x,
-                tap_y,
-                session.compositor.started.elapsed().as_millis() as u32,
-            );
+            let point = if matches!(kind, 0 | 1 | -4) {
+                session.compositor.pointer(tap_x, tap_y)
+            } else { Some((tap_x, tap_y)) };
+            if let Some((x,y)) = point {
+                session.compositor.desktop.input(kind, x, y,
+                    session.compositor.started.elapsed().as_millis() as u32);
+            }
         }
         // Release SHM buffers and deliver input before a potentially blocking
         // EGL swap. The compositor owns a copy of every committed buffer.
@@ -556,11 +641,14 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
         if std::mem::take(&mut c.desktop.repaint) {
             if let Some(base) = &c.base {
                 c.presented = true;
+                let mixed = c.desktop.composite(base);
+                let pixels = mixed.as_deref().unwrap_or(&base.pixels);
+                let dialog = c.overlay(pixels);
+                let (base, pixels) = dialog.as_ref().map(|d| (d,d.pixels.as_slice())).unwrap_or((base,pixels));
                 if let Some(window) = &mut c.window {
-                    let mixed = c.desktop.composite(base);
                     // A disappearing Android surface is not a Wayland disconnect.
                     let (width, height) = c.desktop.output_size();
-                    if window.present(base, mixed.as_deref().unwrap_or(&base.pixels), width, height).is_err() {
+                    if window.present(base, pixels, width, height).is_err() {
                         c.desktop.repaint = true;
                     }
                 }

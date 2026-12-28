@@ -89,8 +89,8 @@ android {
         applicationId = "dev.onlydzzy.dizzydesktop"
         minSdk = 30
         targetSdk = 36
-        versionCode = 50
-        versionName = "0.1.48"
+        versionCode = 51
+        versionName = "0.1.49"
         buildConfigField("boolean", "TEST_LVP", providers.gradleProperty("dizzyTestLvp").isPresent.toString())
     }
 
@@ -210,3 +210,13 @@ val buildWineMemory by tasks.registering(Exec::class) {
     }
 }
 tasks.named("preBuild") { dependsOn(buildWineMemory) }
+
+val buildStar by tasks.registering(Exec::class) {
+    val script = rootProject.file("native/gaming/build-star.sh")
+    val output = waylandAssets.get().file("star.exe").asFile
+    inputs.files(script, script.resolveSibling("star.c"))
+    inputs.property("linker", providers.environmentVariable("DIZZY_ANDROID_LINKER"))
+    outputs.file(output)
+    commandLine("sh", script, output)
+}
+tasks.named("preBuild") { dependsOn(buildStar) }

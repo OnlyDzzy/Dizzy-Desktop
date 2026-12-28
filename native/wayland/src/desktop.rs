@@ -191,6 +191,11 @@ impl Desktop {
             self.keyboards.retain(Resource::is_alive);
             for k in &self.keyboards {
                 if !self.inactive && k.id().same_client_as(&surface.id()) {
+                    if let Some((old, ..)) = &self.focus {
+                        if old.is_alive() && k.id().same_client_as(&old.id()) {
+                            k.leave(serial, old);
+                        }
+                    }
                     k.enter(serial, surface, vec![]);
                 }
             }
@@ -438,6 +443,7 @@ impl Dispatch<xdg_surface::XdgSurface, ObjectId> for Compositor {
             }
             xdg_surface::Request::SetWindowGeometry { x, y, .. } => role.geometry = (x, y),
             xdg_surface::Request::Destroy => {
+                state.unmap_wine(surface);
                 state.desktop.drop_popup(surface);
                 state.desktop.roles.remove(surface);
             }

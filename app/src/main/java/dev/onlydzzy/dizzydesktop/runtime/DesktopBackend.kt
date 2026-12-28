@@ -3,7 +3,9 @@ package dev.onlydzzy.dizzydesktop.runtime
 internal object DesktopBackend {
     const val wineName = "Блокнот · Wine x86-64"
     val wineArgs = listOf("/tmp/usr/bin/FEX", "/usr/lib/wine/wine64", "notepad.exe")
-    fun isWine(args: List<String>?) = args == wineArgs ||
+    const val orbitName = "Star Catch · Windows DXVK"
+    val orbitArgs = wineArgs.take(2) + "/tmp/star.exe"
+    fun isWine(args: List<String>?) = args == wineArgs || args == orbitArgs ||
         (args != null && args.size == 3 && args.take(2) == wineArgs.take(2) && args.last().startsWith(WINE_HOME))
     val gameArgs = listOf("/tmp/dizzy-game")
     val x86GameArgs = listOf("/tmp/usr/bin/FEX", "/tmp/dizzy-game-x86")

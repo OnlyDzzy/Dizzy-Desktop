@@ -93,6 +93,54 @@ internal suspend fun prepareWine(context: Context, session: File, prefix: File,
     return runtime
 }
 
+private val graphicsPackages = listOf(
+    Package("dxvk", "https://github.com/doitsujin/dxvk/releases/download/v1.10.3/dxvk-1.10.3.tar.gz", 8509003L, "8d1a3c912761b450c879f98478ae64f6f6639e40ce6848170a0f6b8596fd53c6"),
+    Package("libvulkan1", "https://deb.debian.org/debian/pool/main/v/vulkan-loader/libvulkan1_1.4.309.0-1_amd64.deb", 130128L, "f47da79cd140264fe21cceb08bc87a71bc7fec05819e4a421f3f518d21101a37"),
+    Package("mesa-vulkan-drivers", "https://deb.debian.org/debian/pool/main/m/mesa/mesa-vulkan-drivers_25.0.7-2+deb13u1_amd64.deb", 14185752L, "caf2f7d296b7522efe74e40a74bce762a3ce84c33b53b5e54e1248ac2e0a13a5"),
+    Package("libllvm19", "https://deb.debian.org/debian/pool/main/l/llvm-toolchain-19/libllvm19_19.1.7-3+b1_amd64.deb", 25978316L, "db0d614d61345ca710fb73e75105f1ec6e38898fa7b3aa99fa7eb7d8b0a11d57"),
+    Package("libstdc++6", "https://deb.debian.org/debian/pool/main/g/gcc-14/libstdc++6_14.2.0-19_amd64.deb", 713628L, "ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0"),
+    Package("libdrm2", "https://deb.debian.org/debian/pool/main/libd/libdrm/libdrm2_2.4.124-2_amd64.deb", 39032L, "fe2276901c7cd7b8079de63072d37fe1cbeb4eb001a3bc1f1d662ad89aa0890e"),
+    Package("libxcb1", "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb1_1.17.0-2+b1_amd64.deb", 144340L, "5c222a72d11b866447da31693254f738430726e3e065a384e82687b2fd2f978b"),
+    Package("libx11-xcb1", "https://deb.debian.org/debian/pool/main/libx/libx11/libx11-xcb1_1.8.12-1_amd64.deb", 247128L, "e05f94d21a932fba5b09b9b13d99df776b155d3bc792c0e294451df9ffe1ba25"),
+    Package("libxcb-dri3-0", "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-dri3-0_1.17.0-2+b1_amd64.deb", 106892L, "f446d42fb5fcebbb3e347368ba83616769fdb271d85b2f49048e337f3163d267"),
+    Package("libxcb-present0", "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-present0_1.17.0-2+b1_amd64.deb", 105612L, "db95ea4630c55bd7f3281cb60ccf75b1627ef2f4399e1939f8f6161e584a92fb"),
+    Package("libxcb-randr0", "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-randr0_1.17.0-2+b1_amd64.deb", 116736L, "f5d9fe5fdf797918f81f0abf6cfd4270bd54659540cddb4da709ab7154523214"),
+    Package("libxcb-shm0", "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-shm0_1.17.0-2+b1_amd64.deb", 105284L, "d1777a813f484e89f3dcaadd1d5f2b1a13e9313b6bf70eded16d8ce743208fef"),
+    Package("libxcb-sync1", "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-sync1_1.17.0-2+b1_amd64.deb", 108688L, "0ce4770ed1505be9ddc6473045e4662d062aff2f3077ee684265f01cfb543559"),
+    Package("libxcb-xfixes0", "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-xfixes0_1.17.0-2+b1_amd64.deb", 109288L, "f9c1aafc18bf9e4662e34bbaf3bb00f1f4e8c2fc1dd786fdfb6cb9cb6c64fae7"),
+    Package("libxshmfence1", "https://deb.debian.org/debian/pool/main/libx/libxshmfence/libxshmfence1_1.3.3-1_amd64.deb", 10884L, "7b339e9e5b2349723d35af4df89bcc7aa456bbdf8ba1754358f9b44c3fe1f964"),
+    Package("libzstd1", "https://deb.debian.org/debian/pool/main/libz/libzstd/libzstd1_1.5.7+dfsg-1_amd64.deb", 303836L, "2f6a2aeacfc925eba8b00ac9139bc4bfccf8cacb09eb93de067074b26948eef9"),
+    Package("libxau6", "https://deb.debian.org/debian/pool/main/libx/libxau/libxau6_1.0.11-1_amd64.deb", 20392L, "689a9f0e0ba3e2c65431f864871e303ee904de69dd28abfc462663fae030227f"),
+    Package("libxdmcp6", "https://deb.debian.org/debian/pool/main/libx/libxdmcp/libxdmcp6_1.1.5-1_amd64.deb", 27756L, "0740dc760916b2008b45417a42a8fd7dd5de370fb57d31373f15034cda8acf0b"),
+    Package("libbsd0", "https://deb.debian.org/debian/pool/main/libb/libbsd/libbsd0_0.12.2-2_amd64.deb", 130968L, "e5a85986fa6bec3307ab1bc860736b478b331882bc45e17675a7bdf88eecb43a"),
+    Package("libmd0", "https://deb.debian.org/debian/pool/main/libm/libmd/libmd0_1.1.0-2+b1_amd64.deb", 36272L, "7244ec3839b61fac0c1884fe08aaa040f26e8f1f35f1f5d3482eacefd30d1b44"),
+    Package("libedit2", "https://deb.debian.org/debian/pool/main/libe/libedit/libedit2_3.1-20250104-1_amd64.deb", 93832L, "b002ea172b9c1e34a67bc497c523c67bb74c3f0a4e98113cb083990a1f1d3bfe"),
+    Package("libtinfo6", "https://deb.debian.org/debian/pool/main/n/ncurses/libtinfo6_6.5+20250216-2_amd64.deb", 348380L, "8b9f6a7983e9418564e48a627518de4c03917b56efe68d7f3e93bd8fffa1cc10"),
+    Package("libz3-4", "https://deb.debian.org/debian/pool/main/z/z3/libz3-4_4.13.3-1_amd64.deb", 8560036L, "71383373523ef62d47eccf660cf6535c3febcbb3f88e54cb7a43124014b57359"),
+    Package("libelf1t64", "https://deb.debian.org/debian/pool/main/e/elfutils/libelf1t64_0.192-4_amd64.deb", 189408L, "94497b7e17b6f574a0605b380d454e20d3f01a9c63b70c2a2263f679d30053e1"),
+    Package("libxcb-render0", "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-render0_1.17.0-2+b1_amd64.deb", 115100L, "7f6e36978e0f70a590fbad4042a692c70b50ca7cbcdc53fa7e9d9ab87933acc6"),
+    Package("libx11-6", "https://deb.debian.org/debian/pool/main/libx/libx11/libx11-6_1.8.12-1_amd64.deb", 815292L, "b5a3fd3bf8c8fd0364bfb9bea00dcba7fc301229bd02dded084632d31f5b0fb3"),
+)
+
+internal suspend fun prepareDxvk(context: Context, session: File,
+    builder: (File, List<String>) -> ProcessBuilder): File = fexCacheLock.withLock {
+    val runtime = File(context.filesDir, "linux/wine-vulkan-v1")
+    val stage = File(session, "vk").apply { mkdir() }
+    if (!runtime.isDirectory) {
+        check(session.usableSpace > 500L * 1024 * 1024) { "Для DXVK нужно 500 МБ свободного места" }
+        unpack(context, session, builder, graphicsPackages, "/tmp/vk")
+        File(stage, "lvp.json").writeText("""{"file_format_version":"1.0.0","ICD":{"api_version":"1.4.305","library_path":"/tmp/vk/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so"}}""")
+        check(stage.renameTo(runtime)) { "Не удалось сохранить DXVK" }
+        stage.mkdir()
+        graphicsPackages.forEach { it.cache(context).delete() }
+    }
+    File(runtime, "d3d9.dll").copyTo(File(session, "d3d9.dll"))
+    context.assets.open("star.exe").use { input ->
+        File(session, "star.exe").outputStream().use { input.copyTo(it) }
+    }
+    runtime
+}
+
 private fun File.verified(pkg: Package): Boolean {
     if (length() != pkg.size) return false
     val digest = MessageDigest.getInstance("SHA-256")
@@ -168,12 +216,15 @@ private suspend fun unpack(context: Context, session: File, builder: (File, List
     if (packages === winePackages) File(session, "guest").mkdir()
     for ((pkg, archive) in packages.zip(archives)) {
         val selected = if (packages === winePackages && pkg.name == "libc6") emptyList() else when (pkg.name) {
+            "mesa-vulkan-drivers" -> listOf("./usr/lib/x86_64-linux-gnu/libvulkan_lvp.so")
             "coreutils" -> listOf("./usr/libexec/coreutils/libstdbuf.so")
             "libc6" -> listOf("./usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", "./usr/lib/x86_64-linux-gnu/libc.so.6")
             "xkb-data" -> listOf("keycodes", "compat", "types", "symbols", "rules").map { "./usr/share/X11/xkb/$it" }
             else -> emptyList()
         }
-        val command = if (pkg.name == "libwine") {
+        val command = if (pkg.name == "dxvk") {
+            listOf("/bin/tar", "-xzf", "/tmp/dxvk.deb", "-C", destination, "--strip-components=2", "dxvk-1.10.3/x64/d3d9.dll")
+        } else if (pkg.name == "libwine") {
             // Keep msvcp60 for portable editors. Skip larger graphics and media components.
             listOf("/bin/sh", "-ec",
                 """dpkg-deb --fsys-tarfile "$1" | tar -b 256 -C "$2" -xf - --exclude='mshtml.dll' --exclude='wined3d.dll' --exclude='winedbg.exe' --exclude='msvc*1*.dll' --exclude='d3d*.dll' --exclude='msvcp[789]*.dll' --exclude='msxml*.dll' --exclude='opengl32.dll' --exclude='d2d1.dll' --exclude='dx*.dll' --exclude='vcomp*.dll' --exclude='mf*.dll' --exclude='wmv*.dll' """,
@@ -194,7 +245,7 @@ private suspend fun unpack(context: Context, session: File, builder: (File, List
 
 private suspend fun runFexStep(session: File, builder: (File, List<String>) -> ProcessBuilder,
     stage: String, vararg args: String, requireMarker: Boolean = false) {
-    val seconds = if ("/tmp/libwine.deb" in args) 360 else 15
+    val seconds = if ("/tmp/libwine.deb" in args) 360 else if ("/tmp/vk" in args) 120 else 15
     val log = File(session, "output")
     val process = builder(session, listOf("/usr/bin/env", "HOME=/tmp", "TMPDIR=/tmp",
         "XDG_RUNTIME_DIR=/tmp", "FEX_ROOTFS=/", "/usr/bin/timeout", "-k", "2", seconds.toString()) + args)

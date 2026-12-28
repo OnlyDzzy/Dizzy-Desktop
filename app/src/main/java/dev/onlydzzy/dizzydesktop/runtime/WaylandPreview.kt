@@ -53,6 +53,7 @@ internal object WaylandPreview {
             suspend fun runSession(allowGpu: Boolean) {
                 val directory = sessionDirectory(cacheDir)
                 try {
+                    if (wine) File(directory, "wine-session").createNewFile()
                     val handle = open(File(directory, "wayland-0").absolutePath)
                     check(handle != 0L) { "Wayland unavailable" }
                     var client: Process? = null
@@ -106,7 +107,17 @@ internal object WaylandPreview {
                             }
                         }
                         syncWindow()
+                        var nextReport = 0L
+                        var lastSize = 0L
                         suspend fun checkClient() {
+                            if (desktopArgs == DesktopBackend.orbitArgs && android.os.SystemClock.elapsedRealtime() >= nextReport) {
+                                nextReport = android.os.SystemClock.elapsedRealtime() + 3000
+                                val log = File(directory, "star_d3d9.log")
+                                if (log.length() > lastSize && log.length() < 65536) {
+                                    lastSize = log.length()
+                                    android.util.Log.i("DizzyDXVK", log.readLines().filter { it.contains("llvmpipe") || it.contains("DXVK: v") || it.contains("Presenter:") || it.contains("VK_FORMAT_") || it.startsWith("err:") }.joinToString(" · ").take(512))
+                                }
+                            }
                             syncWindow()
                             if (wine && !running.isAlive && running.exitValue() == 0) {
                                 onWindowAction(4)

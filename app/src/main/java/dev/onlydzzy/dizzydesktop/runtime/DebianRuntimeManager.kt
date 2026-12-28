@@ -392,7 +392,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 
     suspend fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576): Process {
         val wine = DesktopBackend.isWine(args)
-        if (wine && args != DesktopBackend.wineArgs) {
+        if (wine && args != DesktopBackend.wineArgs && args != DesktopBackend.orbitArgs) {
             val parts = args.last().removePrefix(WINE_HOME).split('/')
             check(files.wineCommand(parts.dropLast(1), parts.last()) == args)
         }
@@ -420,6 +420,14 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             if (wine) {
                 val prefix = File(context.filesDir, "linux/wine-prefix")
                 val runtime = prepareWine(context, directory, prefix, builder)
+                val game = args == DesktopBackend.orbitArgs
+                if (game) {
+                    val vk = prepareDxvk(context, directory, builder)
+                    mounts += listOf("-b", "$vk:/tmp/vk")
+                    env += listOf("LD_LIBRARY_PATH=/tmp/vk/usr/lib/x86_64-linux-gnu",
+                        "VK_DRIVER_FILES=/tmp/vk/lvp.json", "LP_NUM_THREADS=1",
+                        "DXVK_LOG_PATH=Z:\\tmp", "DXVK_LOG_LEVEL=info")
+                }
                 mounts += listOf("-b", "$runtime/usr:/tmp/usr", "-b", "$runtime/guest:/tmp/guest", "-b", "$prefix:/tmp/prefix")
                 for (path in listOf("/usr/lib/x86_64-linux-gnu", "/usr/lib/wine", "/usr/share/wine", "/usr/share/X11/xkb")) {
                     mounts += listOf("-b", "$runtime/guest$path:$path")
@@ -427,7 +435,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                 mounts += listOf("-b", "$runtime/guest/usr/lib64:/lib64", "-b", "$directory/run:/run/user/0")
                 env += listOf("FEX_ENV=LD_PRELOAD=/tmp/wine-memory.so", "WINEPREFIX=/tmp/prefix", "WINEDEBUG=-all,err+all",
                     "WINESERVER=/usr/lib/wine/wineserver64", "WINELOADER=/usr/lib/wine/wine64",
-                    "WINEDLLOVERRIDES=mscoree,mshtml,winemenubuilder.exe=", "FONTCONFIG_FILE=/tmp/fonts.conf",
+                    "WINEDLLOVERRIDES=mscoree,mshtml,winemenubuilder.exe=" + if (game) ";d3d9=n" else "", "FONTCONFIG_FILE=/tmp/fonts.conf",
                     "XKB_CONFIG_ROOT=/tmp/guest/usr/share/X11/xkb")
             }
             if (args == DesktopBackend.wevArgs) {

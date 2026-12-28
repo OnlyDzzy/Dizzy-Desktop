@@ -21,6 +21,16 @@ class WineSessionTest {
         }
     }
 
+    @Test fun onlyBundledGameMayRunFromWineSessionDirectory() {
+        val args = DesktopBackend.orbitArgs
+        assertEquals(DesktopBackend.wineArgs.take(2), args.take(2))
+        assertTrue(DesktopBackend.isWine(args))
+        assertFalse(DesktopBackend.isWine(args.take(2) + "/tmp/untrusted.exe"))
+        assertFalse(DesktopBackend.isWine(args + "--extra"))
+        assertFalse(DesktopBackend.isGame(args))
+        assertFalse(DesktopBackend.needsX11(args.first()))
+    }
+
     @Test fun notepadRunsThroughFexWithoutX11() {
         val args = DesktopBackend.wineArgs
         assertEquals(DesktopBackend.x86GameArgs.first(), args.first())

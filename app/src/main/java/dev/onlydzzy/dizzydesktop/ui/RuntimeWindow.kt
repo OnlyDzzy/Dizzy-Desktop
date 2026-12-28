@@ -107,7 +107,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
                             Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 if (!DesktopBackend.isWine(desktopArgs)) CircularProgressIndicator()
-                                Text(if (DesktopBackend.isWine(desktopArgs)) "Запуск Wine и FEX… При первой подготовке потребуется около 125 МБ трафика и несколько минут. Диск C и настройки сохраняются." else if (desktopArgs == DesktopBackend.wevArgs) "Подготовка wev и FEX… При первом запуске потребуется интернет (10,2 МБ)." else if (desktopArgs != null) "Запуск $initial…" else if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
+                                Text(if (desktopArgs == DesktopBackend.orbitArgs) "Star Catch · Wine + DXVK и программный Vulkan. Первая загрузка до 200 МБ, подготовка займёт несколько минут." else if (DesktopBackend.isWine(desktopArgs)) "Запуск Wine и FEX… При первой подготовке потребуется около 125 МБ трафика и несколько минут. Диск C и настройки сохраняются." else if (desktopArgs == DesktopBackend.wevArgs) "Подготовка wev и FEX… При первом запуске потребуется интернет (10,2 МБ)." else if (desktopArgs != null) "Запуск $initial…" else if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
                             }
                         }
                     }

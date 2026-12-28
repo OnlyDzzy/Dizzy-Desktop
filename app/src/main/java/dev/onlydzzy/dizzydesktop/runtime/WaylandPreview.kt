@@ -133,7 +133,7 @@ internal object WaylandPreview {
                             }
                         }
                         val deadline = when {
-                            wine -> 420_000L
+                            wine || DesktopBackend.isProton(desktopArgs) || desktopArgs == DesktopBackend.steamLinux -> 420_000L
                             desktopArgs == DesktopBackend.wevArgs -> 30_000L
                             browser && manager.startingGpu(profileId) -> 90_000L
                             firefox -> 180_000L

@@ -73,3 +73,19 @@ internal fun prepareWinePrefix(prefix: File, zlib: File) {
         } finally { temp.delete() }
     }
 }
+
+internal fun protonScript(home: File): String? {
+    val common = File(home, ".local/share/Steam/steamapps/common")
+    val tool = common.listFiles()?.filter { it.name.startsWith("Proton ") &&
+        File(it, "proton").isFile && File(it, "files/bin").isDirectory &&
+        File(it, "proton").canonicalFile == File(home.canonicalFile, ".local/share/Steam/steamapps/common/${it.name}/proton")
+    }?.maxByOrNull { it.lastModified() } ?: return null
+    return WINE_HOME + ".local/share/Steam/steamapps/common/" + tool.name + "/proton"
+}
+
+internal fun protonCommand(home: File, parts: List<String>, name: String): List<String> {
+    require(parts.firstOrNull() == "Games" && parts.getOrNull(1) !in listOf("Installers", "Steam"))
+    val exe = ProfileStorage(home).wineCommand(parts, name).last()
+    val script = checkNotNull(protonScript(home)) { "Сначала установите Proton через библиотеку Steam Linux → Инструменты" }
+    return DesktopBackend.protonRunner + listOf(script, "run", exe)
+}

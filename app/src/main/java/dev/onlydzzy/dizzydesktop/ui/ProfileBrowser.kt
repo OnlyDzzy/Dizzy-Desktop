@@ -20,7 +20,7 @@ import dev.onlydzzy.dizzydesktop.runtime.*
 import kotlinx.coroutines.*
 
 @Composable
-internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, active: Boolean, launchWine: (List<String>) -> Unit) {
+internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, active: Boolean, launchProgram: (List<String>) -> Unit) {
     val context = LocalContext.current
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
@@ -122,6 +122,7 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
         Row(Modifier.horizontalScroll(rememberScrollState()).height(40.dp)) {
             if (busy) TextButton(onClick = { transfer?.cancel(); status = "Отменено" }) { Text("Отмена") }
             if (gaming) {
+                Button(enabled = !busy, onClick = { launchProgram(DesktopBackend.steamLinux) }) { Text("Steam Linux") }
                 Button(enabled = !busy, onClick = {
                     runOperation { _, files ->
                         files.games()
@@ -129,7 +130,7 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
                         withContext(Dispatchers.Main) { path = games + "Steam"; executable = name }
                         if (steamReady) "" else "Steam x64 · SHA-256 проверена"
                     }
-                }) { Text(if (steamReady) "Открыть Steam" else "Установить Steam") }
+                }) { Text(if (steamReady) "Steam Windows" else "Установить Steam Windows") }
                 TextButton(enabled = !busy, onClick = { download = "" }) { Text("По ссылке") }
                 TextButton(enabled = !busy, onClick = { gameImporter.launch(arrayOf("*/*")) }) { Text("Импорт игры") }
                 TextButton(enabled = !busy, onClick = { path = installers; status = "" }) { Text("Установщики") }
@@ -177,12 +178,23 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
     executable?.let { name ->
         AlertDialog(onDismissRequest = { executable = null }, title = { Text(name, maxLines = 2) },
             text = { Text("Запускайте только доверенные EXE. Для игр выбирайте диск G:. Программа получит доступ к файлам профиля и диску C. Настройки Wine сохраняются.") },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = {
+                if (path.firstOrNull() == "Games" && path.getOrNull(1) !in listOf("Installers", "Steam")) {
+                    TextButton(onClick = {
+                        executable = null
+                        runOperation { parts, _ ->
+                            val args = manager.gameCommand(parts, name)
+                            withContext(Dispatchers.Main) { launchProgram(args) }
+                            ""
+                        }
+                    }) { Text("Proton") }
+                }
+                TextButton(onClick = {
                 executable = null
                 runOperation { parts, storage ->
                     check(manager.installed()) { "Сначала установите Debian" }
                     val args = storage.wineCommand(parts, name)
-                    withContext(Dispatchers.Main) { launchWine(args) }
+                    withContext(Dispatchers.Main) { launchProgram(args) }
                     ""
                 }
             }) { Text("Запустить в Wine") } },

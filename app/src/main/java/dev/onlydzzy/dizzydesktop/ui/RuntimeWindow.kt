@@ -33,7 +33,7 @@ private fun StepRow(number: Int, active: Int, label: String) {
 @Composable
 internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: List<String>?, russian: Boolean, toggleLayout: () -> Unit, active: Boolean, manager: DebianRuntimeManager, launchApp: (String) -> Unit, exclusive: Boolean, task: DesktopTask, stack: WindowStack, updateApps: (Map<String,List<String>>) -> Unit) {
     if (initial == "Files" || initial == "Steam") {
-        ProfileBrowser(manager, initial == "Steam", active) { args -> stack.open(args.last().substringAfterLast('/') + " · Wine", args) }
+        ProfileBrowser(manager, initial == "Steam", active) { args -> stack.open(if (args == DesktopBackend.steamLinux) "Steam Linux" else if (DesktopBackend.isProton(args)) args.last().substringAfterLast('/') + " · Proton" else args.last().substringAfterLast('/') + " · Wine", args) }
         return
     }
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext

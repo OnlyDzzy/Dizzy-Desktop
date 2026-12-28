@@ -14,10 +14,12 @@ case "${1##*/}" in
 esac
 unset SESSION_MANAGER
 touch "$XAUTHORITY"
+mkdir -p /tmp/.X11-unix
 xauth -f "$XAUTHORITY" add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 Xwayland "$DISPLAY" -auth "$XAUTHORITY" -nolisten tcp -noreset -geometry "${XWAYLAND_GEOMETRY:-1024x576}" -glamor off -extension MIT-SHM &
 server=$!
 cleanup() {
+    if [ -n "${bus:-}" ]; then kill "$bus" 2>/dev/null || true; fi
     if [ -n "${wm:-}" ]; then kill "$wm" 2>/dev/null || true; fi
     kill "$server" 2>/dev/null || true
     wait "$server" 2>/dev/null || true
@@ -38,5 +40,69 @@ case "${1##*/}" in
     libreoffice) shift; set -- /usr/lib/libreoffice/program/soffice.bin -env:UserInstallation=file:///root/.config/libreoffice/4 --norestore "$@" ;;
     vlc) shift; set -- /usr/bin/vlc -vv --no-one-instance ;;
 esac
+if [ "${2:-}" = "$HOME/.local/share/Steam/ubuntu12_32/steam" ]; then
+    cd "$HOME/.local/share/Steam"
+    export GALLIUM_DRIVER=softpipe __GLX_VENDOR_LIBRARY_NAME=mesa
+
+    runtime=ubuntu12_32/steam-runtime
+    if [ -f "$runtime.tar.xz" ] && ! cmp -s "$runtime.tar.xz.checksum" "$runtime/.dizzy-tools"; then
+        mkdir -p "$runtime"
+        tar -b 256 -xJf "$runtime.tar.xz" -C ubuntu12_32 --no-same-owner --wildcards 'steam-runtime/usr/lib/i386-linux-gnu/*' 'steam-runtime/lib/i386-linux-gnu/*' 'steam-runtime/usr/lib/x86_64-linux-gnu/*' 'steam-runtime/lib/x86_64-linux-gnu/*' 'steam-runtime/usr/libexec/*'
+        cp "$runtime.tar.xz.checksum" "$runtime/.dizzy-tools"
+    fi
+    if [ -d "$runtime/usr/lib/i386-linux-gnu" ]; then
+        lib="$PWD/$runtime"
+        export PATH="/tmp:$PATH"
+        if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+            export DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/steam-bus
+            dbus-daemon --session --nofork --address="$DBUS_SESSION_BUS_ADDRESS" &
+            bus=$!
+        fi
+        mkdir -p /tmp/dumps
+        chmod 700 /tmp/dumps
+        export STEAM_RUNTIME_STEAMRT=/tmp
+        cat > /tmp/steam-runtime-launcher-service <<'EOF'
+#!/bin/sh
+exec /tmp/usr/bin/FEX "$HOME/.local/share/Steam/ubuntu12_32/steam-runtime/usr/libexec/steam-runtime-tools-0/i386-linux-gnu-srt-launcher-service" "$@"
+EOF
+        cat > /tmp/_v2-entry-point <<'EOF'
+#!/bin/sh
+unset FEX_ENV LD_PRELOAD
+while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
+[ "$#" -gt 1 ] || exit 2
+shift
+base="$HOME/.local/share/Steam"
+lib="$base/ubuntu12_32/steam-runtime"
+export LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:$base/ubuntu12_64:$lib/lib/x86_64-linux-gnu:$lib/usr/lib/x86_64-linux-gnu"
+case "$1" in
+    */steamwebhelper_sniper_wrap.sh) shift; set -- "$base/steamrt64/steamwebhelper" "$@" ;;
+    */steamwebhelper) ;;
+    *) exit 2 ;;
+esac
+export LD_LIBRARY_PATH="${1%/*}:$LD_LIBRARY_PATH"
+/tmp/usr/bin/FEX "$@" --disable-gpu || {
+    rc=$?
+    if [ "$rc" = 139 ]; then echo 139 >> /tmp/webhelper-failures; fi
+    exit "$rc"
+}
+EOF
+        chmod 700 /tmp/steam-runtime-launcher-service /tmp/_v2-entry-point
+        export LD_LIBRARY_PATH="/usr/lib/i386-linux-gnu:$PWD/ubuntu12_32:$lib/lib/i386-linux-gnu:$lib/usr/lib/i386-linux-gnu"
+    fi
+fi
+if [ "${2:-}" = "$HOME/.local/share/Steam/ubuntu12_32/steam" ]; then
+    "$@" >/tmp/app.log 2>&1 &
+    client=$!
+    while kill -0 "$client" 2>/dev/null; do
+        if [ -f /tmp/webhelper-failures ] && [ "$(wc -l < /tmp/webhelper-failures)" -ge 3 ]; then
+            echo "Steam Linux · steamwebhelper завершился с кодом 139 трижды. Вход пока недоступен."
+            kill "$client" 2>/dev/null || true
+            exit 1
+        fi
+        sleep 2
+    done
+    wait "$client" || { tail -10 /tmp/app.log; exit 1; }
+    exit 0
+fi
 echo "starting $1"
 "$@" > /tmp/app.log 2>&1 || { tail -25 /tmp/app.log; sleep 12; exit 1; }

@@ -390,6 +390,31 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         bridge
     }.onFailure { android.util.Log.w("DizzyAudio", "PulseAudio unavailable", it) }.getOrNull()
 
+    private fun bindNetwork(directory: File, mounts: MutableList<String>) {
+        val roots = java.security.KeyStore.getInstance("AndroidCAStore").apply { load(null) }
+        val bundle = File(directory, "ca-certificates.crt")
+        bundle.bufferedWriter().use { out ->
+            for (alias in roots.aliases()) {
+                if (!alias.startsWith("system:")) continue
+                val cert = roots.getCertificate(alias) ?: continue
+                out.write("-----BEGIN CERTIFICATE-----\n")
+                out.write(android.util.Base64.encodeToString(cert.encoded, android.util.Base64.DEFAULT))
+                out.write("-----END CERTIFICATE-----\n")
+            }
+        }
+        check(bundle.length() > 0) { "Не удалось получить системные сертификаты" }
+        mounts += listOf("-b", "$bundle:/etc/ssl/certs/ca-certificates.crt")
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val dns = cm?.getLinkProperties(cm.activeNetwork)?.dnsServers.orEmpty()
+        if (dns.isNotEmpty()) {
+            val resolv = File(directory, "resolv.conf")
+            resolv.writeText(dns.joinToString("") { "nameserver ${it.hostAddress}\n" })
+            mounts += listOf("-b", "$resolv:/etc/resolv.conf")
+        }
+    }
+
+    internal fun gameCommand(parts: List<String>, name: String) = protonCommand(userHome, parts, name)
+
     suspend fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576): Process {
         val wine = DesktopBackend.isWine(args)
         var wow = false
@@ -399,13 +424,19 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             wow = files.windows32(parts.dropLast(1), parts.last())
         }
         val mounts = mutableListOf<String>()
-        val fex = wine || args == DesktopBackend.x86GameArgs || args == DesktopBackend.wevArgs
+        val steam = args == DesktopBackend.steamLinux
+        val proton = DesktopBackend.isProton(args)
+        if (proton) {
+            val parts = args.last().removePrefix(WINE_HOME).split('/')
+            check(gameCommand(parts.dropLast(1), parts.last()) == args)
+        }
+        val fex = steam || proton || wine || args == DesktopBackend.x86GameArgs || args == DesktopBackend.wevArgs
         if (DesktopBackend.isGame(args)) {
             val client = File(directory, args.last().substringAfterLast('/'))
             context.assets.open(client.name).use { input -> client.outputStream().use { input.copyTo(it) } }
             check(client.setExecutable(true, true)) { "Не удалось подготовить игру" }
         }
-        val x11 = DesktopBackend.needsX11(args.first())
+        val x11 = steam || proton || DesktopBackend.needsX11(args.first())
         val env = mutableListOf("/usr/bin/env", "GSETTINGS_BACKEND=memory", "NO_AT_BRIDGE=1",
             "PULSE_SERVER=unix:/tmp/pulse.sock", "XDG_RUNTIME_DIR=/tmp", "TMPDIR=/tmp", "WAYLAND_DISPLAY=wayland-0", "LANG=C.UTF-8")
         if (args == DesktopBackend.boxGameArgs) {
@@ -430,26 +461,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                     val tls = prepareTls(context, directory, builder)
                     mounts += listOf("-b", "$tls:/tmp/tls")
                     env += "LD_LIBRARY_PATH=/tmp/tls/usr/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu/wine/x86_64-unix"
-                    val roots = java.security.KeyStore.getInstance("AndroidCAStore").apply { load(null) }
-                    val bundle = File(directory, "ca-certificates.crt")
-                    bundle.bufferedWriter().use { out ->
-                        for (alias in roots.aliases()) {
-                            if (!alias.startsWith("system:")) continue
-                            val cert = roots.getCertificate(alias) ?: continue
-                            out.write("-----BEGIN CERTIFICATE-----\n")
-                            out.write(android.util.Base64.encodeToString(cert.encoded, android.util.Base64.DEFAULT))
-                            out.write("-----END CERTIFICATE-----\n")
-                        }
-                    }
-                    check(bundle.length() > 0) { "Не удалось получить системные сертификаты" }
-                    mounts += listOf("-b", "$bundle:/etc/ssl/certs/ca-certificates.crt")
-                    val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
-                    val dns = cm?.getLinkProperties(cm.activeNetwork)?.dnsServers.orEmpty()
-                    if (dns.isNotEmpty()) {
-                        val resolv = File(directory, "resolv.conf")
-                        resolv.writeText(dns.joinToString("") { "nameserver ${it.hostAddress}\n" })
-                        mounts += listOf("-b", "$resolv:/etc/resolv.conf")
-                    }
+                    bindNetwork(directory, mounts)
                 }
                 if (wow) prepareWow(context, directory, runtime, prefix, builder)
                 val game = args == DesktopBackend.orbitArgs
@@ -474,10 +486,55 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                 prepareWev(context, directory, builder)
                 env += listOf("_STDBUF_O=L", "XKB_CONFIG_ROOT=/tmp/guest/usr/share/X11/xkb")
             }
-            env += listOf("HOME=/tmp", "FEX_ROOTFS=/")
+            if (steam || proton) {
+                bindNetwork(directory, mounts)
+                env += "SSL_CERT_FILE=/tmp/ca-certificates.crt"
+                prepareLinuxSteam(context, directory, userHome, builder, proton)
+                val passwd = File(directory, "passwd")
+                passwd.writeText(File(rootfs, "etc/passwd").readLines().filterNot { it.split(":").getOrNull(2) == "1000" }.joinToString("\n") + "\ndizzy:x:1000:1000:Dizzy:/home/dizzy:/bin/sh\n")
+                mounts += listOf("-b", "$passwd:/etc/passwd")
+                if (steam) {
+                    context.assets.open("steam-ipc.so").use { src -> File(directory, "steam-ipc.so").outputStream().use { src.copyTo(it) } }
+                    env += "FEX_ENV=LD_PRELOAD=/tmp/steam-ipc.so"
+                    val config = File(userHome, ".steam").apply { mkdirs() }
+                    check(config.canonicalFile == File(userHome.canonicalFile, ".steam"))
+                    for (name in listOf("steam", "root")) {
+                        val link = File(config, name).toPath()
+                        if (!java.nio.file.Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                            java.nio.file.Files.createSymbolicLink(link, java.nio.file.Paths.get("../.local/share/Steam"))
+                        }
+                    }
+                }
+                val amd = "usr/lib/x86_64-linux-gnu"
+                mounts += listOf("-b", "$directory/guest/usr/share/X11/xkb:/usr/share/X11/xkb")
+                mounts += listOf("-b", "$directory/guest/$amd:/$amd", "-b", "$directory/guest/usr/lib64:/lib64")
+                if (proton) {
+                    val id = java.security.MessageDigest.getInstance("SHA-256").digest(args.last().toByteArray())
+                        .take(12).joinToString("") { "%02x".format(it) }
+                    val data = File(context.filesDir, "linux/proton/$id").apply { mkdirs() }
+                    mounts += listOf("-b", "$data:/tmp/compat")
+                    env += listOf("STEAM_COMPAT_DATA_PATH=/tmp/compat",
+                        "STEAM_COMPAT_CLIENT_INSTALL_PATH=/home/dizzy/.local/share/Steam",
+                        "PYTHONHOME=/tmp/guest/usr", "PYTHONPATH=/tmp/guest/usr/lib/python3/dist-packages",
+                        "PROTON_NO_ESYNC=1", "PROTON_NO_FSYNC=1")
+                }
+                val libs = "usr/lib/i386-linux-gnu"
+                mounts += listOf("-b", "$directory/guest/$libs:/$libs", "-b", "$directory/guest/$libs/ld-linux.so.2:/lib/ld-linux.so.2")
+                env += listOf("HOME=/home/dizzy", "FEX_ROOTFS=/", "STEAM_RUNTIME=1")
+            } else env += listOf("HOME=/tmp", "FEX_ROOTFS=/")
         }
         val shm = File(directory, "shm").apply { mkdir() }
         if (x11) {
+            if (steam || proton) {
+                val installed = DebianIndex.installed(rootfs)
+                if ("xkb-data" !in installed) installPackage("xkb-data")
+                if (steam && "xz-utils" !in installed) installPackage("xz-utils")
+                if ("x11-xkb-utils" !in installed) installPackage("x11-xkb-utils")
+                if (!DesktopBackend.support.take(4).all { it in installed }) {
+                    if ("xwayland" in installed) aptLock.withLock { apt(installOptions("xwayland")) }
+                    else installPackage("xwayland")
+                }
+            }
             check(DesktopBackend.support.take(4).all { it in DebianIndex.installed(rootfs) }) {
                 "Откройте каталог Debian и установите xwayland с компонентами запуска"
             }

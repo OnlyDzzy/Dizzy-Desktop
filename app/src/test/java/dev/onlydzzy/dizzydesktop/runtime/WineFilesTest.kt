@@ -43,6 +43,22 @@ class WineFilesTest {
         assertThrows(IllegalStateException::class.java) { linkGames(prefix) }
     }
 
+    @Test fun protonIsSeparateFromInstallers() = temp { root ->
+        val parts = listOf("Games", "Game 1")
+        val dir = File(root, parts.joinToString("/")).apply { mkdirs() }
+        File(dir, "Start & Play.exe").writeBytes(exe())
+        assertThrows(IllegalStateException::class.java) { protonCommand(root, parts, "Start & Play.exe") }
+        val tool = File(root, ".local/share/Steam/steamapps/common/Proton 10")
+        File(tool, "files/bin").mkdirs()
+        File(tool, "proton").writeText("test")
+        val argv = protonCommand(root, parts, "Start & Play.exe")
+        assertTrue(DesktopBackend.isProton(argv))
+        assertFalse(DesktopBackend.isWine(argv))
+        assertEquals("/home/dizzy/Games/Game 1/Start & Play.exe", argv.last())
+        assertThrows(IllegalArgumentException::class.java) { protonCommand(root, listOf("Games", "Installers"), "setup.exe") }
+        assertFalse(DesktopBackend.isProton(DesktopBackend.steamLinux))
+    }
+
     @Test fun executableUsesOneArgument() = temp { root ->
         val dir = File(root, "Мои программы").apply { mkdir() }
         val name = "Test & calc.ExE"

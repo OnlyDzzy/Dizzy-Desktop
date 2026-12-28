@@ -211,6 +211,21 @@ val buildWineMemory by tasks.registering(Exec::class) {
 }
 tasks.named("preBuild") { dependsOn(buildWineMemory) }
 
+val buildSteamIpc by tasks.registering(Exec::class) {
+    val source = rootProject.file("native/gaming/steam-ipc.c")
+    val output = waylandAssets.get().file("steam-ipc.so").asFile
+    val linker = providers.environmentVariable("DIZZY_ANDROID_LINKER")
+    inputs.file(source)
+    inputs.property("linker", linker)
+    outputs.file(output)
+    doFirst {
+        output.parentFile.mkdirs()
+        commandLine(File(linker.get()).resolveSibling("clang"), "--target=i386-linux-gnu",
+            "-nostdlib", "-shared", "-fPIC", "-O2", "-fuse-ld=lld", source, "-o", output)
+    }
+}
+tasks.named("preBuild") { dependsOn(buildSteamIpc) }
+
 val buildStar by tasks.registering(Exec::class) {
     val script = rootProject.file("native/gaming/build-star.sh")
     val output = waylandAssets.get().file("star.exe").asFile

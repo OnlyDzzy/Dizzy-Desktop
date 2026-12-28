@@ -24,6 +24,25 @@ class WineFilesTest {
             putShort(152, 0x20b)
         }.array()
 
+    @Test fun supportsWindowsInstallersAndGameDrive() = temp { root ->
+        val storage = ProfileStorage(root)
+        storage.games()
+        val parts = listOf("Games", "Installers")
+        val bytes = exe(0x14c)
+        bytes[153] = 1
+        storage.save(parts, "setup.exe", bytes.inputStream()) {}
+        storage.games()
+        assertTrue(storage.windows32(parts, "setup.exe"))
+        assertEquals("/home/dizzy/Games/Installers/setup.exe", storage.wineCommand(parts, "setup.exe").last())
+        val prefix = File(root, "prefix").apply { mkdir() }
+        repeat(2) { linkGames(prefix) }
+        val link = File(prefix, "dosdevices/g:").toPath()
+        assertEquals("/home/dizzy/Games", Files.readSymbolicLink(link).toString())
+        Files.delete(link)
+        Files.createSymbolicLink(link, root.toPath())
+        assertThrows(IllegalStateException::class.java) { linkGames(prefix) }
+    }
+
     @Test fun executableUsesOneArgument() = temp { root ->
         val dir = File(root, "Мои программы").apply { mkdir() }
         val name = "Test & calc.ExE"

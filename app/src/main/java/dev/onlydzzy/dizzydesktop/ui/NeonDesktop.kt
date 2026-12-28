@@ -99,7 +99,8 @@ private val glyphs = listOf(
     "M1 16H8L12 5L18 27L22 13L25 16H31",
     "M5 5H27V27H5ZM10 1V5M16 1V5M22 1V5M10 27V31M16 27V31M22 27V31M1 10H5M1 16H5M1 22H5M27 10H31M27 16H31M27 22H31",
     "M2 9H30V23H2ZM8 14V18M14 14V18M20 14V18M26 14V18",
-    "M2 19L7 4H25L30 19V28H2ZM2 19H30M7 24H11M24 24H25"
+    "M2 19L7 4H25L30 19V28H2ZM2 19H30M7 24H11M24 24H25",
+    "M1 17L10 21M6 22A5 5 0 1 0 11 16L16 10M15 22L24 16M30 10A7 7 0 1 1 16 10A7 7 0 1 1 30 10M26 10A3 3 0 1 1 20 10A3 3 0 1 1 26 10"
 ).map(::path)
 
 @Composable
@@ -121,8 +122,8 @@ internal fun NeonDock(active: String, running: List<String>, space: Int, overvie
         }
         return
     }
-    val names = listOf("Terminal","Files","Firefox ESR","Debian","Устройство","Команды")
-    val labels = listOf("Терминал","Файлы","Firefox ESR","Debian","Настройки системы","Команды")
+    val names = listOf("Terminal","Files","Firefox ESR","Debian","Устройство","Steam","Команды")
+    val labels = listOf("Терминал","Файлы","Firefox ESR","Debian","Настройки системы","Steam","Команды")
     Row(modifier.glass(16).horizontalScroll(rememberScrollState()).padding(horizontal=14.dp)) {
         Box(Modifier.size(48.dp,54.dp).semantics { contentDescription = "Рабочие столы" }
             .clickable(onClick = manage), contentAlignment = Alignment.Center) {
@@ -134,7 +135,7 @@ internal fun NeonDock(active: String, running: List<String>, space: Int, overvie
             Box(Modifier.size(58.dp,54.dp).semantics { contentDescription=labels[i] }
                 .clickable { launch(name) },contentAlignment=Alignment.Center) {
                 Box(if(i==0) Modifier.border(1.6.dp,ice,RoundedCornerShape(6.dp)).padding(horizontal=4.dp) else Modifier) {
-                    Glyph(i,listOf(Color.White,pink,pink,lilac,ice,lilac)[i],if(i==5) 25.dp else 29.dp)
+                    Glyph(listOf(0,1,2,3,4,11,5)[i],listOf(Color.White,pink,pink,lilac,ice,Color(0xff70cfff),lilac)[i],if(i==6) 25.dp else 29.dp)
                 }
                 if(active==name || name in running)
                     Spacer(Modifier.align(Alignment.BottomCenter).offset(y=(-3).dp).size(19.dp,3.dp).background(if(active==name) ice else pink,RoundedCornerShape(2.dp)))
@@ -173,7 +174,7 @@ internal fun CommandPanel(query:String, edit:(String)->Unit, apps:Set<String>, l
     val commands = listOf("Открыть терминал","Открыть файлы","Настройки системы","Запустить приложение","Запустить ARM64 игру","Игра x86-64 через FEX")
     val targets = listOf("Terminal","Files","Устройство","Debian","Dizzy GPU Test Game","Dizzy x86-64 · FEX")
     val icons = listOf(0,1,4,5,7,7)
-    val names = (listOf(DesktopBackend.wineName, DesktopBackend.orbitName, DesktopBackend.benchmarkName, DesktopBackend.wevName, "Firefox ESR", "Dizzy x86-64 · FEX", "Dizzy GPU Test Game", "Links", "Debian") + apps.sorted()).distinct()
+    val names = (listOf("Steam", DesktopBackend.wineName, DesktopBackend.orbitName, DesktopBackend.benchmarkName, DesktopBackend.wevName, "Firefox ESR", "Dizzy x86-64 · FEX", "Dizzy GPU Test Game", "Links", "Debian") + apps.sorted()).distinct()
     BoxWithConstraints(modifier.fillMaxWidth(.44f).heightIn(max=310.dp).glass(18)) {
         val compact = maxHeight < 310.dp
         Column {

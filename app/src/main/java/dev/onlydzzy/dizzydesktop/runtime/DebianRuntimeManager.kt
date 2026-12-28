@@ -392,9 +392,11 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 
     suspend fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576): Process {
         val wine = DesktopBackend.isWine(args)
+        var wow = false
         if (wine && args != DesktopBackend.wineArgs && args != DesktopBackend.orbitArgs) {
             val parts = args.last().removePrefix(WINE_HOME).split('/')
             check(files.wineCommand(parts.dropLast(1), parts.last()) == args)
+            wow = files.windows32(parts.dropLast(1), parts.last())
         }
         val mounts = mutableListOf<String>()
         val fex = wine || args == DesktopBackend.x86GameArgs || args == DesktopBackend.wevArgs
@@ -418,8 +420,38 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             }
             if (!wine) prepareFex(context, directory, builder)
             if (wine) {
-                val prefix = File(context.filesDir, "linux/wine-prefix")
+                val gaming = args.last().startsWith(WINE_HOME + "Games/") || wow
+                val prefix = File(context.filesDir, if (gaming) "linux/wine-games-v2" else "linux/wine-prefix")
                 val runtime = prepareWine(context, directory, prefix, builder)
+                files.games()
+                linkGames(prefix)
+                if (gaming) {
+                    prepareGameLibraries(context, directory, prefix, runtime, builder)
+                    val tls = prepareTls(context, directory, builder)
+                    mounts += listOf("-b", "$tls:/tmp/tls")
+                    env += "LD_LIBRARY_PATH=/tmp/tls/usr/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu/wine/x86_64-unix"
+                    val roots = java.security.KeyStore.getInstance("AndroidCAStore").apply { load(null) }
+                    val bundle = File(directory, "ca-certificates.crt")
+                    bundle.bufferedWriter().use { out ->
+                        for (alias in roots.aliases()) {
+                            if (!alias.startsWith("system:")) continue
+                            val cert = roots.getCertificate(alias) ?: continue
+                            out.write("-----BEGIN CERTIFICATE-----\n")
+                            out.write(android.util.Base64.encodeToString(cert.encoded, android.util.Base64.DEFAULT))
+                            out.write("-----END CERTIFICATE-----\n")
+                        }
+                    }
+                    check(bundle.length() > 0) { "Не удалось получить системные сертификаты" }
+                    mounts += listOf("-b", "$bundle:/etc/ssl/certs/ca-certificates.crt")
+                    val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+                    val dns = cm?.getLinkProperties(cm.activeNetwork)?.dnsServers.orEmpty()
+                    if (dns.isNotEmpty()) {
+                        val resolv = File(directory, "resolv.conf")
+                        resolv.writeText(dns.joinToString("") { "nameserver ${it.hostAddress}\n" })
+                        mounts += listOf("-b", "$resolv:/etc/resolv.conf")
+                    }
+                }
+                if (wow) prepareWow(context, directory, runtime, prefix, builder)
                 val game = args == DesktopBackend.orbitArgs
                 if (game) {
                     val vk = prepareDxvk(context, directory, builder)

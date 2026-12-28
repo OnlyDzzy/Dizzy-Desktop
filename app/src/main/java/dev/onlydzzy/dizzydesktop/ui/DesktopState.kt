@@ -86,7 +86,7 @@ internal class DesktopState(app: Application) : AndroidViewModel(app) {
             if (!installed && name != "Устройство" || tasks.any { it.name == name }) continue
             // Resolve executable arguments again from installed desktop entries.
             val args = when (name) {
-                "Firefox ESR","Files","Links","Terminal","Debian","Устройство" -> null
+                "Steam","Firefox ESR","Files","Links","Terminal","Debian","Устройство" -> null
                 else -> apps[name] ?: continue
             }
             val profile = item.optString("profile").takeIf { it == "phone" || it == "monitor" } ?: profileId

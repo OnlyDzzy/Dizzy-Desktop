@@ -13,7 +13,12 @@ internal fun ProfileStorage.wineCommand(parts: List<String>, name: String): List
     require(name.endsWith(".exe", true) && (parts + name).none { ':' in it }) {
         "Выберите EXE без двоеточия в пути"
     }
-    val invalid = "Нужен исполняемый файл Windows x86-64 (PE32+)"
+    windows32(parts, name)
+    return DesktopBackend.wineArgs.take(2) + (WINE_HOME + (parts + name).joinToString("/"))
+}
+
+internal fun ProfileStorage.windows32(parts: List<String>, name: String): Boolean {
+    val invalid = "Нужен EXE для Windows x86 или x86-64"
     try {
         DataInputStream(export(parts, name).buffered()).use { input ->
             fun word() = java.lang.Short.reverseBytes(input.readShort()).toInt() and 65535
@@ -23,14 +28,33 @@ internal fun ProfileStorage.wineCommand(parts: List<String>, name: String): List
             val offset = Integer.reverseBytes(input.readInt())
             require(offset in 64..1048576) { invalid }
             skip(offset - 64)
-            require(input.readInt() == 0x50450000 && word() == 0x8664) { invalid }
+            require(input.readInt() == 0x50450000) { invalid }
+            val machine = word()
             skip(14)
-            require(word() >= 2 && word() and 0x2002 == 2 && word() == 0x20b) { invalid }
+            require(word() >= 2 && word() and 0x2002 == 2) { invalid }
+            return when (machine to word()) {
+                0x8664 to 0x20b -> false
+                0x14c to 0x10b -> true
+                else -> throw IllegalArgumentException(invalid)
+            }
         }
     } catch (_: EOFException) {
         throw IllegalArgumentException(invalid)
     }
-    return DesktopBackend.wineArgs.take(2) + (WINE_HOME + (parts + name).joinToString("/"))
+}
+
+internal fun linkGames(prefix: File) {
+    val drives = File(prefix, "dosdevices").toPath()
+    if (!Files.exists(drives, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(drives)
+    check(Files.isDirectory(drives, LinkOption.NOFOLLOW_LINKS))
+    for ((name, dest) in mapOf("c:" to "../drive_c", "z:" to "/")) {
+        val link = drives.resolve(name)
+        if (!Files.exists(link, LinkOption.NOFOLLOW_LINKS)) Files.createSymbolicLink(link, java.nio.file.Paths.get(dest))
+    }
+    val g = drives.resolve("g:")
+    val target = java.nio.file.Paths.get("/home/dizzy/Games")
+    if (!Files.exists(g, LinkOption.NOFOLLOW_LINKS)) Files.createSymbolicLink(g, target)
+    check(Files.isSymbolicLink(g) && Files.readSymbolicLink(g) == target) { "Диск G уже занят" }
 }
 
 internal fun prepareWinePrefix(prefix: File, zlib: File) {

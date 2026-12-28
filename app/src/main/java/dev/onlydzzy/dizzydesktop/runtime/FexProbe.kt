@@ -93,6 +93,114 @@ internal suspend fun prepareWine(context: Context, session: File, prefix: File,
     return runtime
 }
 
+private val tlsPackages = listOf(
+    Package("libgnutls30t64", "https://deb.debian.org/debian/pool/main/g/gnutls28/libgnutls30t64_3.8.9-3+deb13u4_amd64.deb", 1469024L, "18a8bdfd91c7e3bcb01719d55a2b56849c7160b34f1f52b1c4fdfdd41bf1352b"),
+    Package("libgmp10", "https://deb.debian.org/debian/pool/main/g/gmp/libgmp10_6.3.0+dfsg-3_amd64.deb", 560220L, "d0d0265eb01770f17afd0f7c8c0622f80479dcfbbe13653a0debeec61464e622"),
+    Package("libhogweed6t64", "https://deb.debian.org/debian/pool/main/n/nettle/libhogweed6t64_3.10.1-1_amd64.deb", 335240L, "b059ed155115ac09da295322de48ee1ed58ef5fa45edcc9e12ff0e94636ef25f"),
+    Package("libnettle8t64", "https://deb.debian.org/debian/pool/main/n/nettle/libnettle8t64_3.10.1-1_amd64.deb", 305436L, "1b03d4a9cd9c8143ba50fe6396f36937e901a317d492d179f4596862c1731cfe"),
+    Package("libp11-kit0", "https://deb.debian.org/debian/pool/main/p/p11-kit/libp11-kit0_0.25.5-3_amd64.deb", 425240L, "784bf2063e166c8bc851a32623b74ebd85c499043a9d57c5bbd64fa63447f45a"),
+    Package("libtasn1-6", "https://deb.debian.org/debian/pool/main/libt/libtasn1-6/libtasn1-6_4.20.0-2+deb13u1_amd64.deb", 50112L, "23fec6e06583ce2bad9b2c04c9b485e90440e259b1abf8677cd80d3ce60831ad"),
+    Package("libunistring5", "https://deb.debian.org/debian/pool/main/libu/libunistring/libunistring5_1.3-2_amd64.deb", 476768L, "6dd3490bef06ea1096f32d10766b7e016cf579bfae8451d1b7df15ce05b8aa46"),
+    Package("libidn2-0", "https://deb.debian.org/debian/pool/main/libi/libidn2/libidn2-0_2.3.8-2_amd64.deb", 109096L, "90b039bcdc4578f8e1c4935adf8dbb525e36a164deefdbbb8c45bac347d48278"),
+)
+
+internal suspend fun prepareTls(context: Context, session: File,
+    builder: (File, List<String>) -> ProcessBuilder): File = fexCacheLock.withLock {
+    val runtime = File(context.filesDir, "linux/wine-tls-v1")
+    val stage = File(session, "tls").apply { mkdir() }
+    if (!runtime.isDirectory) {
+        unpack(context, session, builder, tlsPackages, "/tmp/tls")
+        check(stage.renameTo(runtime))
+        stage.mkdir()
+        tlsPackages.forEach { it.cache(context).delete() }
+    }
+    runtime
+}
+
+private val gameLibraries = listOf("opengl32", "d3d9", "d3d11", "d3dcompiler_47", "dxgi", "dxva2",
+    "wined3d", "d2d1", "msvcp140", "msvcr120", "msvcp120", "mfplat", "msxml6", "d3d10core", "d3d10", "d3d10_1", "d3d12")
+
+internal suspend fun prepareGameLibraries(context: Context, session: File, prefix: File, runtime: File,
+    builder: (File, List<String>) -> ProcessBuilder) = fexCacheLock.withLock {
+    val system = File(prefix, "drive_c/windows/system32")
+    val builtins = File(runtime, "guest/usr/lib/x86_64-linux-gnu/wine/x86_64-windows")
+    val missing = gameLibraries.map { "$it.dll" }.filterNot {
+        File(builtins, it).isFile
+    }
+    if (missing.isNotEmpty()) {
+        val pkg = winePackages.first { it.name == "libwine" }.copy(name = "game-libs")
+        unpack(context, session, builder, listOf(pkg), "/tmp/extra")
+        val dir = File(session, "extra/usr/lib/x86_64-linux-gnu/wine/x86_64-windows")
+        for (name in missing) {
+            val builtin = File(builtins, name)
+            java.nio.file.Files.move(File(dir,name).toPath(), builtin.toPath())
+            val dest = File(system, name)
+            if (!java.nio.file.Files.exists(dest.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) builtin.copyTo(dest)
+        }
+        pkg.cache(context).delete()
+    }
+}
+
+private val wowPackage = Package("wine32", "https://deb.debian.org/debian/pool/main/w/wine/libwine_10.0~repack-6_i386.deb",
+    104122956L, "fef4802a6553a17eaa40003333a86fc697440d1d21c5824f2dbd1c444f01527b")
+
+internal suspend fun prepareWow(context: Context, session: File, runtime: File, prefix: File,
+    builder: (File, List<String>) -> ProcessBuilder) = fexCacheLock.withLock {
+    val usr = File(runtime, "guest/usr")
+    val destination = File(usr, "lib/x86_64-linux-gnu/wine/i386-windows")
+    if (!File(destination, "kernel32.dll").isFile) {
+        check(session.usableSpace > 1450L * 1024 * 1024) { "Для Wine x86 нужно ещё 1,5 ГБ свободного места" }
+        unpack(context, session, builder, listOf(wowPackage), "/tmp/wow")
+        val src = File(session, "wow/usr/lib/i386-linux-gnu/wine/i386-windows")
+        File(usr, "i686-w64-mingw32/lib/zlib1.dll").copyTo(File(src, "zlib1.dll"), overwrite = true)
+        check(File(src, "ntdll.dll").isFile && src.renameTo(destination)) { "Не удалось подключить Wine x86" }
+        wowPackage.cache(context).delete()
+    }
+    val sys = File(prefix, "drive_c/windows/syswow64")
+    if (!sys.exists()) check(sys.mkdir()) { "Не удалось создать SysWOW64" }
+    check(java.nio.file.Files.isDirectory(sys.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) { "Недоступна папка SysWOW64" }
+    val marker = File(sys, ".dizzy-wow10")
+    if (!marker.exists()) {
+        for (dll in destination.listFiles().orEmpty()) {
+            val target = File(sys, dll.name)
+            if (dll.isFile && !java.nio.file.Files.exists(target.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                val temp = File.createTempFile(".wow", ".tmp", sys)
+                try {
+                    dll.copyTo(temp, overwrite = true)
+                    java.nio.file.Files.move(temp.toPath(), target.toPath())
+                } finally { temp.delete() }
+            }
+        }
+        check(File(sys, "kernel32.dll").isFile) { "Не удалось установить kernel32.dll для x86" }
+        marker.createNewFile()
+    }
+}
+
+internal suspend fun fetchSteam(files: ProfileStorage): String {
+    val pkg = Package("Steam", "https://client-update.akamai.steamstatic.com/steam_win64.zip.a25cd2e3913570e97c65d198cb7712ee3b465cc4",
+        3416767L, "5deec57ef44849911e38ac2fb68e43e5bba13ac1c808ea163636699d38ea9692")
+    val parts = listOf("Games", "Steam")
+    files.games()
+    if (files.list(listOf("Games")).none { it.directory && it.name == "Steam" }) files.create(listOf("Games"),"Steam")
+    val exe = Package("steam.exe", "", 8328344L, "d6af931b0289e8c7e818a08c8a0dbbe45c96fc945e9b89a6c13d36d1bce0266d")
+    return files.verifiedInstaller(parts, exe.name, { target ->
+        val zip = File.createTempFile(".steam", ".zip", target.parentFile)
+        try {
+            download(pkg, zip)
+            check(zip.verified(pkg)) { "Изменился архив Steam" }
+            // The pinned Valve package starts with a 20-byte header.
+            zip.inputStream().buffered().use { input ->
+                check(input.skip(20) == 20L)
+                java.util.zip.ZipInputStream(input).use { archive ->
+                    val entry = requireNotNull(archive.nextEntry)
+                    check(entry.name == exe.name && entry.size == exe.size)
+                    target.outputStream().use { archive.copyTo(it) }
+                }
+            }
+        } finally { zip.delete() }
+    }, { it.verified(exe) })
+}
+
 private val graphicsPackages = listOf(
     Package("dxvk", "https://github.com/doitsujin/dxvk/releases/download/v1.10.3/dxvk-1.10.3.tar.gz", 8509003L, "8d1a3c912761b450c879f98478ae64f6f6639e40ce6848170a0f6b8596fd53c6"),
     Package("libvulkan1", "https://deb.debian.org/debian/pool/main/v/vulkan-loader/libvulkan1_1.4.309.0-1_amd64.deb", 130128L, "f47da79cd140264fe21cceb08bc87a71bc7fec05819e4a421f3f518d21101a37"),
@@ -216,6 +324,8 @@ private suspend fun unpack(context: Context, session: File, builder: (File, List
     if (packages === winePackages) File(session, "guest").mkdir()
     for ((pkg, archive) in packages.zip(archives)) {
         val selected = if (packages === winePackages && pkg.name == "libc6") emptyList() else when (pkg.name) {
+            "game-libs" -> gameLibraries.map { "./usr/lib/x86_64-linux-gnu/wine/x86_64-windows/$it.dll" }
+            "wine32" -> listOf("./usr/lib/i386-linux-gnu/wine/i386-windows")
             "mesa-vulkan-drivers" -> listOf("./usr/lib/x86_64-linux-gnu/libvulkan_lvp.so")
             "coreutils" -> listOf("./usr/libexec/coreutils/libstdbuf.so")
             "libc6" -> listOf("./usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", "./usr/lib/x86_64-linux-gnu/libc.so.6")
@@ -245,7 +355,7 @@ private suspend fun unpack(context: Context, session: File, builder: (File, List
 
 private suspend fun runFexStep(session: File, builder: (File, List<String>) -> ProcessBuilder,
     stage: String, vararg args: String, requireMarker: Boolean = false) {
-    val seconds = if ("/tmp/libwine.deb" in args) 360 else if ("/tmp/vk" in args) 120 else 15
+    val seconds = if ("/tmp/game-libs.deb" in args || "/tmp/libwine.deb" in args || "/tmp/wine32.deb" in args) 360 else if ("/tmp/vk" in args) 120 else 15
     val log = File(session, "output")
     val process = builder(session, listOf("/usr/bin/env", "HOME=/tmp", "TMPDIR=/tmp",
         "XDG_RUNTIME_DIR=/tmp", "FEX_ROOTFS=/", "/usr/bin/timeout", "-k", "2", seconds.toString()) + args)

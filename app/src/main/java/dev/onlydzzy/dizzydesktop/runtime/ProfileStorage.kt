@@ -21,6 +21,29 @@ internal class ProfileStorage(private val home: File) {
         return dir
     }
 
+    fun games() {
+        for (parts in listOf(listOf("Games"), listOf("Games","Installers"))) {
+            val dir = child(folder(parts.dropLast(1)), parts.last())
+            check(dir.mkdir() || dir.isDirectory) { "Не удалось открыть диск G" }
+        }
+    }
+
+    suspend fun verifiedInstaller(parts: List<String>, name: String, fetch: suspend (File) -> Unit,
+                                  verified: (File) -> Boolean): String {
+        val dir = folder(parts)
+        val file = child(dir, name)
+        if (!file.exists()) {
+            val temp = File.createTempFile(".download", ".part", dir)
+            try {
+                fetch(temp)
+                check(verified(temp)) { "Файл изменился. Проверка не пройдена" }
+                Files.move(temp.toPath(), file.toPath())
+            } finally { temp.delete() }
+        }
+        check(verified(file)) { "Файл $name не совпадает с проверенной версией" }
+        return name
+    }
+
     fun list(parts: List<String>): List<DizzyFile> =
         (folder(parts).listFiles() ?: throw IOException("Не удалось прочитать папку"))
             .filter { !it.name.startsWith('.') && !Files.isSymbolicLink(it.toPath()) && (it.isDirectory || it.isFile) }
@@ -66,4 +89,40 @@ internal class ProfileStorage(private val home: File) {
             output.write(bytes, 0, n)
         }
     }
+}
+
+internal suspend fun ProfileStorage.downloadGame(url: String, progress: (Long, Long) -> Unit): String {
+    val uri = java.net.URI(url.trim())
+    require(uri.scheme.equals("https", true) && uri.host != null && uri.userInfo == null) {
+        "Вставьте прямую HTTPS-ссылку на EXE"
+    }
+    val name = uri.path.substringAfterLast('/')
+    require(name.endsWith(".exe", true) && ':' !in name && name.length <= 180) { "Нужна ссылка на файл .exe" }
+    val connection = uri.toURL().openConnection() as javax.net.ssl.HttpsURLConnection
+    try {
+        connection.connectTimeout = 15000
+        connection.readTimeout = 45000
+        check(connection.responseCode == 200) { "Сервер вернул HTTP ${connection.responseCode}" }
+        val expected = connection.contentLengthLong
+        val parts = listOf("Games", "Installers")
+        games()
+        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!
+        return connection.inputStream.buffered().use { input ->
+            input.mark(2)
+            require(input.read() == 77 && input.read() == 90) { "По ссылке нет Windows EXE" }
+            input.reset()
+            var bytes = 0L
+            val stream = object : FilterInputStream(input) {
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    val n = super.read(b, off, len)
+                    if (n > 0) {
+                        bytes += n
+                        progress(bytes, expected)
+                    } else if (n < 0 && expected >= 0) check(bytes == expected) { "Загрузка прервалась" }
+                    return n
+                }
+            }
+            save(parts, name, stream) { if (!job.isActive) throw kotlinx.coroutines.CancellationException() }
+        }
+    } finally { connection.disconnect() }
 }

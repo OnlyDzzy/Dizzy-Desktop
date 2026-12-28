@@ -98,7 +98,7 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                     fun launchItem(name: String) {
                         val target = if (name != "Устройство" && !manager.installed()) "Debian" else name
                         val args = when (target) {
-                            "Firefox ESR" -> null
+                            "Steam", "Firefox ESR" -> null
                             DesktopBackend.benchmarkName -> null
                             DesktopBackend.orbitName -> DesktopBackend.orbitArgs
                             DesktopBackend.wineName -> DesktopBackend.wineArgs

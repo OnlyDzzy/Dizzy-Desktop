@@ -20,23 +20,34 @@ import dev.onlydzzy.dizzydesktop.runtime.*
 import kotlinx.coroutines.*
 
 @Composable
-internal fun ProfileBrowser(manager: DebianRuntimeManager, launchWine: (List<String>) -> Unit) {
+internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, active: Boolean, launchWine: (List<String>) -> Unit) {
     val context = LocalContext.current
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
-    var path by rememberSaveable { mutableStateOf(listOf<String>()) }
+    val games = listOf("Games")
+    val installers = games + "Installers"
+    var path by rememberSaveable { mutableStateOf(if (gaming) games else emptyList<String>()) }
     var selected by rememberSaveable { mutableStateOf("") }
     var rows by remember { mutableStateOf(emptyList<DizzyFile>()) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var executable by remember { mutableStateOf<String?>(null) }
+    var download by remember { mutableStateOf<String?>(null) }
+    var transfer by remember { mutableStateOf<Job?>(null) }
+    var steamReady by remember { mutableStateOf(false) }
     var newFolder by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(path, refresh) {
+    LaunchedEffect(path, refresh, active) {
         rows = emptyList()
         try {
-            rows = manager.withProfileFiles { it.list(path) }
+            rows = manager.withProfileFiles { storage ->
+                if (gaming) {
+                    storage.games()
+                    steamReady = runCatching { storage.wineCommand(games + "Steam", "steam.exe") }.isSuccess
+                }
+                storage.list(path)
+            }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { status = "Не удалось открыть папку" }
     }
@@ -44,7 +55,7 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, launchWine: (List<Str
         val target = path
         busy = true
         status = ""
-        scope.launch {
+        transfer = scope.launch {
             try { status = manager.withProfileFiles { operation(target, it) } }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { status = e.message ?: "Не удалось скопировать файл" }
@@ -61,6 +72,37 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, launchWine: (List<Str
             "Скопировано в Debian · $saved"
         }
     }
+    val gameImporter = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) runOperation { _, files ->
+            files.games()
+            val batch = uris.map { uri ->
+                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: error("Нет имени файла")
+                uri to name
+            }
+            require(batch.map { it.second.lowercase() }.distinct().size == batch.size) {
+                "Выберите файлы с разными именами"
+            }
+            // Keep each multi-part installer together, including its original BIN names.
+            val destination = if (batch.size == 1) installers else {
+                val base = batch.firstOrNull { it.second.endsWith(".exe", true) }?.second
+                    ?.dropLast(4)?.take(60)?.trim()?.takeIf { it.isNotBlank() } ?: "Игра"
+                val existing = files.list(installers).map { it.name.lowercase() }.toSet()
+                val folder = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
+                    .first { it.lowercase() !in existing }
+                files.create(installers, folder)
+                installers + folder
+            }
+            for ((i, item) in batch.withIndex()) {
+                status = "Импорт ${i+1} из ${batch.size} · ${item.second}"
+                requireNotNull(resolver.openInputStream(item.first)).use { input ->
+                    files.save(destination, item.second, input) { ensureActive() }
+                }
+            }
+            withContext(Dispatchers.Main) { path = destination }
+            "Добавлено файлов: ${uris.size} · нажмите EXE для запуска"
+        }
+    }
     val exporter = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
         val name = selected
         if (uri != null) runOperation { parts, files ->
@@ -74,11 +116,32 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, launchWine: (List<Str
     }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal=10.dp)) {
         Row(Modifier.fillMaxWidth().height(38.dp),verticalAlignment=Alignment.CenterVertically) {
-            TextButton(enabled = path.isNotEmpty() && !busy, onClick = { path = path.dropLast(1); status = "" }) { Text("↑ Вверх") }
-            Text((listOf("/home/dizzy")+path).joinToString("/"),Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+            TextButton(enabled = path.isNotEmpty() && (!gaming || path != games) && !busy, onClick = { path = path.dropLast(1); status = "" }) { Text("↑ Вверх") }
+            Text(if (gaming) "G:\\" + path.drop(1).joinToString("\\") else (listOf("/home/dizzy")+path).joinToString("/"),Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).height(40.dp)) {
-            TextButton(enabled = !busy, onClick = { importer.launch(arrayOf("*/*")) }) { Text("Из Android") }
+            if (busy) TextButton(onClick = { transfer?.cancel(); status = "Отменено" }) { Text("Отмена") }
+            if (gaming) {
+                Button(enabled = !busy, onClick = {
+                    runOperation { _, files ->
+                        files.games()
+                        val name = if (steamReady) "steam.exe" else fetchSteam(files)
+                        withContext(Dispatchers.Main) { path = games + "Steam"; executable = name }
+                        if (steamReady) "" else "Steam x64 · SHA-256 проверена"
+                    }
+                }) { Text(if (steamReady) "Открыть Steam" else "Установить Steam") }
+                TextButton(enabled = !busy, onClick = { download = "" }) { Text("По ссылке") }
+                TextButton(enabled = !busy, onClick = { gameImporter.launch(arrayOf("*/*")) }) { Text("Импорт игры") }
+                TextButton(enabled = !busy, onClick = { path = installers; status = "" }) { Text("Установщики") }
+            }
+            TextButton(enabled = !busy, onClick = {
+                runOperation { _, files ->
+                    files.games()
+                    withContext(Dispatchers.Main) { path = games }
+                    ""
+                }
+            }) { Text("Игры · G:") }
+            if (!gaming) TextButton(enabled = !busy, onClick = { importer.launch(arrayOf("*/*")) }) { Text("Из Android") }
             TextButton(enabled = !busy, onClick = { newFolder = "" }) { Text("+ Папка") }
             TextButton(enabled = !busy, onClick = { refresh++; status = "" }) { Text("Обновить") }
         }
@@ -86,6 +149,9 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, launchWine: (List<Str
         if (status.isNotEmpty()) Text(status, color=MaterialTheme.colorScheme.secondary, maxLines=1,overflow=TextOverflow.Ellipsis)
         key(path) {
             LazyColumn(Modifier.weight(1f)) {
+                if (gaming && path == games) item {
+                    Text("Steam · экспериментальный запуск. Устанавливайте игры в G:\\Название игры. Для запуска откройте папку игры и нажмите EXE.", style=MaterialTheme.typography.bodySmall)
+                }
                 if (rows.isEmpty() && !busy) item { Text("Нет файлов",Modifier.padding(10.dp)) }
                 items(rows, key={ it.name }) { entry ->
                     Row(Modifier.fillMaxWidth().clickable(enabled=!busy) {
@@ -110,7 +176,7 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, launchWine: (List<Str
     }
     executable?.let { name ->
         AlertDialog(onDismissRequest = { executable = null }, title = { Text(name, maxLines = 2) },
-            text = { Text("Запускайте только доверенные EXE x86-64. Программа получит доступ к файлам профиля и диску C. Настройки Wine сохраняются.") },
+            text = { Text("Запускайте только доверенные EXE. Для игр выбирайте диск G:. Программа получит доступ к файлам профиля и диску C. Настройки Wine сохраняются.") },
             confirmButton = { TextButton(onClick = {
                 executable = null
                 runOperation { parts, storage ->
@@ -124,6 +190,26 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, launchWine: (List<Str
                 TextButton(onClick = { executable = null; selected = name; exporter.launch(name) }) { Text("В Android") }
                 TextButton(onClick = { executable = null }) { Text("Отмена") }
             })
+    }
+    download?.let { url ->
+        AlertDialog(onDismissRequest = { download = null }, title = { Text("Скачать в G:\\Installers") },
+            text = { OutlinedTextField(url, { download = it }, singleLine = true,
+                label = { Text("Прямая HTTPS-ссылка на EXE") }) },
+            confirmButton = { TextButton(enabled = url.isNotBlank(), onClick = {
+                download = null
+                runOperation { _, files ->
+                    var last = 0L
+                    val saved = files.downloadGame(url) { bytes, total ->
+                        if (bytes - last >= 1048576) {
+                            last = bytes
+                            status = "Загружено ${bytes / 1048576} МБ" + if (total > 0) " из ${total / 1048576} МБ" else ""
+                        }
+                    }
+                    withContext(Dispatchers.Main) { path = installers }
+                    "Скачано · $saved"
+                }
+            }) { Text("Скачать") } },
+            dismissButton = { TextButton(onClick = { download = null }) { Text("Отмена") } })
     }
     newFolder?.let { name ->
         AlertDialog(onDismissRequest={ newFolder=null }, title={ Text("Новая папка") },

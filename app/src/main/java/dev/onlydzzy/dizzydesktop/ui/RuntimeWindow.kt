@@ -7,6 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import dev.onlydzzy.dizzydesktop.runtime.DesktopBackend
+import dev.onlydzzy.dizzydesktop.runtime.SteamProgress
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -66,6 +67,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
         }
     }
     var framePresented by remember { mutableStateOf(false) }
+    var hasUpdaterFrame by remember { mutableStateOf(false) }
     var keyboard by remember { mutableStateOf<(Boolean) -> Unit>({}) }
     Surface(modifier, color = Color(0xff160f24)) {
         Column(Modifier.fillMaxSize()) {
@@ -105,6 +107,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                         onReady = { keyboard = it },
                         manager = manager,
                         onPresented = { framePresented = true },
+                        onUpdaterFrame = { hasUpdaterFrame = it },
                         onFailure = { message ->
                             val reason = message ?: defaultError
                             android.util.Log.w("DizzyWindow", "$initial: $reason")
@@ -116,11 +119,14 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                             }
                         },
                     )
-                    if (!framePresented) {
+                    if (!framePresented && desktopArgs == DesktopBackend.steamLinux) {
+                        val progress = task.session.steamStage
+                        if (!progress.nativeWindow || !hasUpdaterFrame) SteamLoading(progress)
+                    } else if (!framePresented) {
                         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
                             Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 if (!DesktopBackend.isWine(desktopArgs)) CircularProgressIndicator()
-                                Text(if (desktopArgs == DesktopBackend.steamLinux) task.session.steamStage else if (desktopArgs == DesktopBackend.orbitArgs) "Star Catch · Wine + DXVK и программный Vulkan. Первая загрузка до 200 МБ, подготовка займёт несколько минут." else if (desktopArgs?.lastOrNull()?.startsWith("/home/dizzy/Games/") == true) "Запуск Wine и FEX · первый запуск требует интернета, Steam скачает клиент. Устанавливайте игры на диск G:" else if (DesktopBackend.isWine(desktopArgs)) "Запуск Wine и FEX… При первой подготовке потребуется около 125 МБ трафика и несколько минут. Диск C и настройки сохраняются." else if (desktopArgs == DesktopBackend.wevArgs) "Подготовка wev и FEX… При первом запуске потребуется интернет (10,2 МБ)." else if (desktopArgs != null) "Запуск $initial…" else if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
+                                Text(if (desktopArgs == DesktopBackend.orbitArgs) "Star Catch · Wine + DXVK и программный Vulkan. Первая загрузка до 200 МБ, подготовка займёт несколько минут." else if (desktopArgs?.lastOrNull()?.startsWith("/home/dizzy/Games/") == true) "Запуск Wine и FEX · первый запуск требует интернета, Steam скачает клиент. Устанавливайте игры на диск G:" else if (DesktopBackend.isWine(desktopArgs)) "Запуск Wine и FEX… При первой подготовке потребуется около 125 МБ трафика и несколько минут. Диск C и настройки сохраняются." else if (desktopArgs == DesktopBackend.wevArgs) "Подготовка wev и FEX… При первом запуске потребуется интернет (10,2 МБ)." else if (desktopArgs != null) "Запуск $initial…" else if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
                             }
                         }
                     }
@@ -204,6 +210,30 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 commandOutput?.let {
                     Text(stringResource(R.string.debian_command_result), style = MaterialTheme.typography.labelLarge)
                     Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SteamLoading(progress: SteamProgress) {
+    Surface(Modifier.fillMaxSize(), color = Color(0xff171d25)) {
+        Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
+            Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(progress.label, color = Color(0xffdce6f0), style = MaterialTheme.typography.bodyMedium)
+                val bar = Modifier.fillMaxWidth().height(6.dp)
+                val blue = Color(0xff1a9fff)
+                val track = Color(0xff384553)
+                if (progress.percent == null) {
+                    LinearProgressIndicator(modifier = bar, color = blue, trackColor = track)
+                } else {
+                    LinearProgressIndicator(progress = { progress.percent / 100f }, modifier = bar, color = blue, trackColor = track)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(progress.amount.orEmpty(), color = Color(0xffb8c6d4), style = MaterialTheme.typography.labelMedium)
+                        Text("${progress.percent} %", color = Color(0xff66c0f4), style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }

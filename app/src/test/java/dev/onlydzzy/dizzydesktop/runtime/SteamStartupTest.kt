@@ -4,11 +4,39 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SteamStartupTest {
-    @Test fun usesLastDownloadSampleAndIgnoresUnrelatedOutput() {
-        val log = "Downloading update (20 of 4000 KB)\nDownloading update (2048 of 4000 KB)\n"
-        assertEquals("Steam · 2 из 4 МиБ", steamDownloadLabel(log))
-        assertEquals("Устанавливаем обновление Steam", steamDownloadLabel(log + "Installing update"))
-        assertEquals("Загружаем Steam с серверов Valve", steamDownloadLabel("Downloading update (1 of 0 KB)"))
+    @get:org.junit.Rule val tmp = org.junit.rules.TemporaryFolder()
+
+    @Test fun installedClientShowsActualProgressAndReturnsToStartup() {
+        val log = tmp.newFile("app.log")
+        val updater = SteamUpdater()
+        log.writeText("Using update UI: xwin\nShow window\nDownloading update (20 of 4000 KB)\nDownloading update (2,048 of ")
+        assertEquals(0, updater.read(tmp.root, "client").percent)
+        log.appendText("4,096 KB)...\n")
+        val current = updater.read(tmp.root, "client")
+        assertEquals(50, current.percent)
+        assertEquals("2,0 из 4,0 МиБ", current.amount)
+        assertEquals(true, current.nativeWindow)
+        assertEquals(current, updater.read(tmp.root, "client"))
+        log.appendText("Installing update...\n")
+        assertEquals(null, updater.read(tmp.root, "client").percent)
+        log.appendText("Set percent complete: 75\n")
+        assertEquals(75, updater.read(tmp.root, "client").percent)
+        log.appendText("Destroy window\nUpdate complete, launching...\n")
+        assertEquals(SteamProgress("Запускаем Steam"), updater.read(tmp.root, "client"))
+    }
+
+    @Test fun consoleAndUnknownSizesUseFallback() {
+        val log = tmp.newFile("app.log")
+        val updater = SteamUpdater()
+        log.writeText("Using update UI: console\nShow window\nDownloading update (1 of 0 KB)\n")
+        val result = updater.read(tmp.root, "download")
+        assertEquals(null, result.percent)
+        assertEquals(false, result.nativeWindow)
+        log.appendText("Downloading update (1024 of 1024 KB)\n")
+        assertEquals(100, updater.read(tmp.root, "download").percent)
+        log.writeText("Set percent complete: -1\n")
+        assertEquals(null, updater.read(tmp.root, "download").percent)
+        assertEquals(false, updater.read(tmp.root, "browser").nativeWindow)
     }
 
     @Test fun onlyExpiredSupplementaryIndexesAllowFallback() {

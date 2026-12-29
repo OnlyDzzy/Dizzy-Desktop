@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicReference
 internal class LinuxSession(private val profileId: String) {
     var wevEvent by androidx.compose.runtime.mutableStateOf("Коснитесь поля или переместите указатель")
         private set
-    var steamStage by androidx.compose.runtime.mutableStateOf("Подготовка Debian и FEX. При первом запуске нужен интернет.")
+    var steamStage by androidx.compose.runtime.mutableStateOf(SteamProgress("Подготовка Debian и FEX. При первом запуске нужен интернет."))
         private set
     val frames = FrameMeter()
     var attached by androidx.compose.runtime.mutableStateOf(false)

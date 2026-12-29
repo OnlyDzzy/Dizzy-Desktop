@@ -18,6 +18,7 @@ import android.graphics.SurfaceTexture
 import android.view.MotionEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -32,7 +33,10 @@ internal fun WaylandPreviewView(
     onReady: ((Boolean) -> Unit) -> Unit,
     onPresented: () -> Unit,
     onFailure: (String?) -> Unit,
+    onUpdaterFrame: (Boolean) -> Unit = {},
 ) {
+    val isSteam = desktopArgs == dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.steamLinux
+    val updaterProbe = remember(session) { SteamFrameProbe() }
     val focused by rememberUpdatedState(active)
     val viewport = session.viewport
     val renderPercent by rememberUpdatedState(resolution)
@@ -287,7 +291,37 @@ internal fun WaylandPreviewView(
             }
         }
     }, update = { view ->
+        if (isSteam) onUpdaterFrame(session.steamStage.nativeWindow && updaterProbe.visible(view))
         if (active) view.requestFocus() else view.clearFocus()
         updateViewport(view)
     })
+}
+
+// Probe only during a graphical Steam update, never on every rendered frame.
+// The X root can be mapped before there is an actual dialog to display.
+private class SteamFrameProbe {
+    private var nextSample = 0L
+    private var hasContent = false
+
+    fun visible(view: TextureView): Boolean {
+        if (!view.isAvailable) return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now < nextSample) return hasContent
+        nextSample = now + 500
+        val bitmap = view.getBitmap(32, 18) ?: return false
+        try {
+            var low = 255
+            var high = 0
+            for (y in 0 until bitmap.height) for (x in 0 until bitmap.width) {
+                val pixel = bitmap.getPixel(x, y)
+                val intensity = maxOf(pixel shr 16 and 255, pixel shr 8 and 255, pixel and 255)
+                low = minOf(low, intensity)
+                high = maxOf(high, intensity)
+            }
+            hasContent = high - low > 24
+            return hasContent
+        } finally {
+            bitmap.recycle()
+        }
+    }
 }

@@ -13,28 +13,6 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.Channel
 
-internal fun steamDownloadLabel(tail: String): String {
-    val progress = Regex("""Downloading update \((\d+) of (\d+) KB\)""").findAll(tail).lastOrNull()
-    val done = progress?.groupValues?.get(1)?.toLongOrNull()
-    val total = progress?.groupValues?.get(2)?.toLongOrNull()
-    return when {
-        "Extracting package" in tail || "Installing update" in tail -> "Устанавливаем обновление Steam"
-        done != null && total != null && total > 0 && done in 0..total ->
-            "Steam · ${done / 1024} из ${(total - 1) / 1024 + 1} МиБ"
-        else -> "Загружаем Steam с серверов Valve"
-    }
-}
-
-private fun steamLogTail(directory: File): String {
-    val log = File(directory, "app.log")
-    if (!log.isFile) return ""
-    return java.io.RandomAccessFile(log, "r").use {
-        it.seek((it.length() - 4096).coerceAtLeast(0))
-        val bytes = ByteArray(4096)
-        bytes.decodeToString(endIndex = it.read(bytes).coerceAtLeast(0))
-    }
-}
-
 private class SteamInstalled : Exception()
 private class SteamHelperFailed : IllegalStateException("Steam Linux · не удалось запустить steamwebhelper")
 
@@ -69,7 +47,7 @@ internal object WaylandPreview {
         onCopy: suspend (String) -> Unit,
         onWindowAction: suspend (Int) -> Unit,
         onWev: suspend (String) -> Unit,
-        onStage: (String) -> Unit,
+        onStage: (SteamProgress) -> Unit,
         onPresented: suspend () -> Unit,
     ) =
         withContext(Dispatchers.IO) {
@@ -89,7 +67,7 @@ internal object WaylandPreview {
                         if (!wine && (firefox || desktopArgs != null) && !DesktopBackend.shellControls(desktopArgs)) audio = manager.startAudio(directory)
                         val size = viewport.get()
                         val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs,
-                            size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576, onStage)
+                            size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576) { onStage(SteamProgress(it)) }
                         else if (firefox) manager.launchFirefox(directory, profileId, allowGpu) else manager.launchWaylandClient(directory)
                         client = running
                         val wevError = AtomicReference("")
@@ -135,6 +113,7 @@ internal object WaylandPreview {
                         }
                         syncWindow()
                         val steamStart = android.os.SystemClock.elapsedRealtime()
+                        val updater = if (steam) SteamUpdater() else null
                         var steamReady = false
                         var browserStartedAt: Long? = null
                         var nextReport = 0L
@@ -144,14 +123,8 @@ internal object WaylandPreview {
                                 val now = android.os.SystemClock.elapsedRealtime()
                                 nextReport = now + 1000
                                 val stage = File(directory, "steam-stage").takeIf { it.isFile }?.readText()?.trim()
-                                val label = when (stage) {
-                                    "download" -> steamDownloadLabel(steamLogTail(directory))
-                                    "unpack" -> "Распаковываем Steam Runtime"
-                                    "client" -> "Проверяем файлы Steam"
-                                    "browser" -> "Открываем интерфейс Steam"
-                                    else -> "Запускаем XWayland"
-                                }
-                                onStage("$label · ${(now - steamStart) / 1000} с")
+                                val progress = checkNotNull(updater).read(directory, stage)
+                                onStage(progress.copy(label = "${progress.label} · ${(now - steamStart) / 1000} с"))
                                 // The helper can abort several times immediately after installation.
                                 if (stage == "browser") {
                                     val started = browserStartedAt ?: now.also { browserStartedAt = it }
@@ -250,11 +223,11 @@ internal object WaylandPreview {
                         runSession(true)
                     } catch (_: SteamInstalled) {
                         currentCoroutineContext().ensureActive()
-                        onStage("Обновление установлено · запускаем Steam")
+                        onStage(SteamProgress("Обновление установлено · запускаем Steam"))
                         runSession(true)
                     }
                 } catch (_: SteamHelperFailed) {
-                    onStage("Перезапускаем интерфейс Steam")
+                    onStage(SteamProgress("Перезапускаем интерфейс Steam"))
                     kotlinx.coroutines.delay(3000)
                     runSession(true)
                 } finally {

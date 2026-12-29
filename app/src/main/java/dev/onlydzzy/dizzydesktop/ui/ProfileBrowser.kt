@@ -22,6 +22,8 @@ import kotlinx.coroutines.*
 @Composable
 internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, active: Boolean, launchProgram: (List<String>) -> Unit) {
     val context = LocalContext.current
+    val graphics = remember { context.getSharedPreferences("graphics", android.content.Context.MODE_PRIVATE) }
+    var fastSteam by remember { mutableStateOf(graphics.getBoolean("steamFast", true)) }
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
     val games = listOf("Games")
@@ -118,6 +120,11 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
         Row(Modifier.fillMaxWidth().height(38.dp),verticalAlignment=Alignment.CenterVertically) {
             TextButton(enabled = path.isNotEmpty() && (!gaming || path != games) && !busy, onClick = { path = path.dropLast(1); status = "" }) { Text("↑ Вверх") }
             Text(if (gaming) "G:\\" + path.drop(1).joinToString("\\") else (listOf("/home/dizzy")+path).joinToString("/"),Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+            if (gaming) TextButton(onClick = {
+                fastSteam = !fastSteam
+                graphics.edit().putBoolean("steamFast", fastSteam).apply()
+                status = "Режим вступит в силу при следующем запуске Steam Linux"
+            }) { Text(if (fastSteam) "Steam · Быстрый" else "Steam · Чёткий") }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).height(40.dp)) {
             if (busy) TextButton(onClick = { transfer?.cancel(); status = "Отменено" }) { Text("Отмена") }

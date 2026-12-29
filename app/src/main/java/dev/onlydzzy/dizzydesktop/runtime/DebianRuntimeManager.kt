@@ -512,8 +512,8 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             if (steam || proton) {
                 bindNetwork(directory, mounts)
                 env += "SSL_CERT_FILE=/tmp/ca-certificates.crt"
-                if (steam) onStage("Проверяем и распаковываем библиотеки Steam")
-                prepareLinuxSteam(context, directory, userHome, builder, proton)
+                if (steam) onStage("Проверяем библиотеки Steam")
+                val guest = prepareLinuxSteam(context, directory, userHome, builder, proton, onStage)
                 val passwd = File(directory, "passwd")
                 passwd.writeText(File(rootfs, "etc/passwd").readLines().filterNot { it.split(":").getOrNull(2) == "1000" }.joinToString("\n") + "\ndizzy:x:1000:1000:Dizzy:/home/dizzy:/bin/sh\n")
                 mounts += listOf("-b", "$passwd:/etc/passwd")
@@ -549,8 +549,8 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                     }
                 }
                 val amd = "usr/lib/x86_64-linux-gnu"
-                mounts += listOf("-b", "$directory/guest/usr/share/X11/xkb:/usr/share/X11/xkb")
-                mounts += listOf("-b", "$directory/guest/$amd:/$amd", "-b", "$directory/guest/usr/lib64:/lib64")
+                mounts += listOf("-b", "$guest/usr/share/X11/xkb:/usr/share/X11/xkb")
+                mounts += listOf("-b", "$guest/$amd:/$amd", "-b", "$guest/usr/lib64:/lib64")
                 if (proton) {
                     val id = java.security.MessageDigest.getInstance("SHA-256").digest(args.last().toByteArray())
                         .take(12).joinToString("") { "%02x".format(it) }
@@ -562,7 +562,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                         "PROTON_NO_ESYNC=1", "PROTON_NO_FSYNC=1")
                 }
                 val libs = "usr/lib/i386-linux-gnu"
-                mounts += listOf("-b", "$directory/guest/$libs:/$libs", "-b", "$directory/guest/$libs/ld-linux.so.2:/lib/ld-linux.so.2")
+                mounts += listOf("-b", "$guest/$libs:/$libs", "-b", "$guest/$libs/ld-linux.so.2:/lib/ld-linux.so.2")
                 env += listOf("HOME=/home/dizzy", "FEX_ROOTFS=/", "STEAM_RUNTIME=1")
             } else env += listOf("HOME=/tmp", "FEX_ROOTFS=/")
         }

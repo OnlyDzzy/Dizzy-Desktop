@@ -568,14 +568,25 @@ private val steamLibraries = listOf(
     graphicsPackages.filter { it.name in setOf("libllvm19", "libz3-4", "libelf1t64", "libedit2", "libtinfo6", "libxcb-present0", "libxcb-sync1", "libstdc++6", "libx11-6", "libxcb1", "libxau6", "libxdmcp6", "libbsd0", "libmd0") }
 
 internal suspend fun prepareLinuxSteam(context: Context, session: File, home: File,
-    builder: (File, List<String>) -> ProcessBuilder, proton: Boolean) = fexCacheLock.withLock {
-    unpack(context, session, builder, steamLibraries, "/tmp/guest")
+    builder: (File, List<String>) -> ProcessBuilder, proton: Boolean, onStage: (String) -> Unit): File = fexCacheLock.withLock {
+    val stage = File(session, "guest")
     if (proton) {
+        unpack(context, session, builder, steamLibraries, "/tmp/guest")
         unpack(context, session, builder, protonPython, "/tmp/guest")
-        return@withLock
+        return@withLock stage
     }
-    val loader = "/tmp/guest/usr/lib/i386-linux-gnu/ld-linux.so.2"
-    runFexStep(session, builder, "FEX i386", "/tmp/usr/bin/FEX", loader, "--version")
+    val guest = File(context.filesDir, "linux/steam-libraries")
+    val libraries = SteamLibraries(guest, steamLibraries.joinToString("\n") { it.sha })
+    if (!libraries.ready()) {
+        onStage("Распаковываем библиотеки Steam")
+        unpack(context, session, builder, steamLibraries, "/tmp/guest")
+        val loader = "/tmp/guest/usr/lib/i386-linux-gnu/ld-linux.so.2"
+        runFexStep(session, builder, "FEX i386", "/tmp/usr/bin/FEX", loader, "--version")
+        libraries.publish(stage)
+        val shared = wevPackages + winePackages + graphicsPackages + tlsPackages
+        steamLibraries.filterNot { it in shared }.forEach { it.cache(context).delete() }
+    }
+    onStage("Подключаем библиотеки Steam")
     val steam = File(home, ".local/share/Steam")
     check(steam.canonicalFile == File(home.canonicalFile, ".local/share/Steam")) { "Путь Steam недоступен" }
     if (!File(steam, "ubuntu12_32/steam").isFile) {
@@ -602,4 +613,5 @@ internal suspend fun prepareLinuxSteam(context: Context, session: File, home: Fi
         }
         check(File(steam, "ubuntu12_32/steam").isFile)
     }
+    guest
 }

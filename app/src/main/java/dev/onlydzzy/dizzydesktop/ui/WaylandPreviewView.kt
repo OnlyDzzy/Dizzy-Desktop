@@ -36,6 +36,11 @@ internal fun WaylandPreviewView(
     onUpdaterFrame: (Boolean) -> Unit = {},
 ) {
     val isSteam = desktopArgs == dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.steamLinux
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val fastSteam = remember(session) {
+        isSteam && context.getSharedPreferences("graphics", android.content.Context.MODE_PRIVATE)
+            .getBoolean("steamFast", true)
+    }
     val updaterProbe = remember(session) { SteamFrameProbe() }
     val focused by rememberUpdatedState(active)
     val viewport = session.viewport
@@ -50,8 +55,9 @@ internal fun WaylandPreviewView(
         // phones.
         val width = view.width * renderPercent / 100f
         val height = view.height * renderPercent / 100f
-        viewport.set(BrowserInput(if (focused) -2 else -3,
-            width.coerceAtLeast(320f), height.coerceAtLeast(180f)))
+        val (w, h) = dev.onlydzzy.dizzydesktop.runtime.steamViewport(
+            width.toInt().coerceAtLeast(320), height.toInt().coerceAtLeast(180), fastSteam)
+        viewport.set(BrowserInput(if (focused) -2 else -3, w.toFloat(), h.toFloat()))
     }
     val action by rememberUpdatedState(onWindowAction)
     val ru by rememberUpdatedState(russian)

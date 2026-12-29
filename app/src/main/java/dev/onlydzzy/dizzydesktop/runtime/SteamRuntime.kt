@@ -1,0 +1,36 @@
+package dev.onlydzzy.dizzydesktop.runtime
+
+import java.io.File
+import kotlin.math.roundToInt
+
+// Limit software raster work in the Steam client, never in Proton games.
+// Retain enough logical space for login and dialogs, including wide phones.
+internal fun steamViewport(width: Int, height: Int, fast: Boolean): Pair<Int, Int> {
+    if (!fast) return width to height
+    val scale = maxOf(0.8, 960.0 / width, 540.0 / height).coerceAtMost(1.0)
+    return (width * scale).roundToInt() to (height * scale).roundToInt()
+}
+
+internal class SteamLibraries(private val root: File, private val version: String) {
+    private val marker = ".dizzy-packages"
+    private fun complete(dir: File) = listOf(
+        "usr/lib/i386-linux-gnu/ld-linux.so.2",
+        "usr/lib/x86_64-linux-gnu/libc.so.6",
+        "usr/lib/x86_64-linux-gnu/libX11.so.6",
+        "usr/share/X11/xkb/rules/evdev",
+    ).all { File(dir, it).length() > 0 }
+
+    fun ready(): Boolean {
+        val stamp = File(root, marker)
+        return stamp.isFile && stamp.length() == version.length.toLong() &&
+            stamp.readText() == version && complete(root)
+    }
+
+    // Staging and destination are on the same filesystem. Only publish after extraction.
+    fun publish(stage: File) {
+        check(complete(stage)) { "Не все библиотеки Steam распакованы" }
+        File(stage, marker).writeText(version)
+        deleteTreeNoFollow(root)
+        check(stage.renameTo(root)) { "Не удалось сохранить библиотеки Steam" }
+    }
+}

@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.view.inputmethod.*
 import android.text.InputType
 import dev.onlydzzy.dizzydesktop.runtime.BrowserInput
+import dev.onlydzzy.dizzydesktop.runtime.SteamPageScroll
 import android.view.TextureView
 import android.view.Surface
 import android.graphics.SurfaceTexture
@@ -37,9 +38,9 @@ internal fun WaylandPreviewView(
 ) {
     val isSteam = desktopArgs == dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.steamLinux
     val context = androidx.compose.ui.platform.LocalContext.current
+    val graphics = remember(context) { context.getSharedPreferences("graphics", android.content.Context.MODE_PRIVATE) }
     val fastSteam = remember(session) {
-        isSteam && context.getSharedPreferences("graphics", android.content.Context.MODE_PRIVATE)
-            .getBoolean("steamFast", true)
+        isSteam && graphics.getBoolean("steamFast", true)
     }
     val updaterProbe = remember(session) { SteamFrameProbe() }
     val focused by rememberUpdatedState(active)
@@ -57,6 +58,9 @@ internal fun WaylandPreviewView(
         val height = view.height * renderPercent / 100f
         val (w, h) = dev.onlydzzy.dizzydesktop.runtime.clientViewport(
             width.toInt(), height.toInt(), fastSteam)
+        // Scale once in Android's compositor instead of drawing a second
+        // full-monitor EGL buffer from the smaller Steam texture.
+        if (fastSteam && view.isAvailable) view.surfaceTexture?.setDefaultBufferSize(w, h)
         viewport.set(BrowserInput(if (focused) -2 else -3, w.toFloat(), h.toFloat()))
     }
     val action by rememberUpdatedState(onWindowAction)
@@ -140,12 +144,20 @@ internal fun WaylandPreviewView(
                         (event.y / view.height).coerceIn(0f, 1f)))
                 }
             }
+            val pages = SteamPageScroll()
+            fun pageMode() = isSteam && graphics.getBoolean("steamPageScroll", false)
             view.setOnGenericMotionListener { _, event ->
                 if (focused && event.actionMasked == MotionEvent.ACTION_SCROLL) {
                     val steps = -event.getAxisValue(MotionEvent.AXIS_VSCROLL)
                     if (steps == 0f || !steps.isFinite()) return@setOnGenericMotionListener false
                     pointer(event, false)
-                    inputs.trySend(BrowserInput(-6, -1f, steps)).isSuccess
+                    if (pageMode()) {
+                        pages.send(steps, event.eventTime, ::key)
+                        true
+                    } else {
+                        pages.reset()
+                        inputs.trySend(BrowserInput(-6, -1f, steps)).isSuccess
+                    }
                 } else false
             }
             view.setOnHoverListener { _, event -> pointer(event, false); true }
@@ -222,6 +234,7 @@ internal fun WaylandPreviewView(
                         startY = event.y
                         lastY = startY
                         scrollDistance = 0f
+                        pages.reset()
                         moved = false
                     }
                     MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(startX-event.x) + kotlin.math.abs(startY-event.y) > 12) {
@@ -247,8 +260,12 @@ internal fun WaylandPreviewView(
                     scrollDistance += delta
                     if (kotlin.math.abs(scrollDistance) >= 2f) {
                         val scale = 576f / view.height.coerceAtLeast(1)
-                        if (inputs.trySend(BrowserInput(-5, -1f, scrollDistance * scale)).isSuccess)
+                        if (pageMode()) {
+                            pages.send(scrollDistance * scale / 144f, event.eventTime, ::key)
                             scrollDistance = 0f
+                        } else if (inputs.trySend(BrowserInput(-5, -1f, scrollDistance * scale)).isSuccess) {
+                            scrollDistance = 0f
+                        }
                     }
                     lastY = event.y
                     // The initial down already selected the scroll target.

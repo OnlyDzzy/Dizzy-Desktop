@@ -96,7 +96,7 @@ case "$1" in
     *) exit 2 ;;
 esac
 export LD_LIBRARY_PATH="${1%/*}:$LD_LIBRARY_PATH"
-exec /tmp/usr/bin/FEX "$@" --disable-gpu --disable-dev-shm-usage --in-process-gpu
+exec /tmp/usr/bin/FEX "$@" --disable-gpu --disable-dev-shm-usage --in-process-gpu --disable-smooth-scrolling --force-prefers-reduced-motion
 EOF
         chmod 700 /tmp/steam-runtime-launcher-service /tmp/_v2-entry-point
     else

@@ -2,12 +2,16 @@ package dev.onlydzzy.dizzydesktop.runtime
 
 import java.io.File
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 // Limit software raster work in the Steam client, never in Proton games.
 // Retain enough logical space for login and dialogs, including wide phones.
 internal fun steamViewport(width: Int, height: Int, fast: Boolean): Pair<Int, Int> {
     if (!fast) return width to height
-    val scale = maxOf(0.8, 960.0 / width, 540.0 / height).coerceAtMost(1.0)
+    // Bound the software render cost even on ultrawide monitors. Preserve the
+    // aspect ratio, the minimum login area and small windows.
+    val budgetScale = sqrt(1_250_000.0 / (width.toDouble() * height))
+    val scale = maxOf(minOf(0.8, budgetScale), 960.0 / width, 540.0 / height).coerceAtMost(1.0)
     return (width * scale).roundToInt() to (height * scale).roundToInt()
 }
 

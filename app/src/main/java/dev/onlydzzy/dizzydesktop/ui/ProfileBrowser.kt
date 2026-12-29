@@ -24,6 +24,7 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
     val context = LocalContext.current
     val graphics = remember { context.getSharedPreferences("graphics", android.content.Context.MODE_PRIVATE) }
     var fastSteam by remember { mutableStateOf(graphics.getBoolean("steamFast", true)) }
+    var pageScroll by remember { mutableStateOf(graphics.getBoolean("steamPageScroll", false)) }
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
     val games = listOf("Games")
@@ -120,6 +121,12 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
         Row(Modifier.fillMaxWidth().height(38.dp),verticalAlignment=Alignment.CenterVertically) {
             TextButton(enabled = path.isNotEmpty() && (!gaming || path != games) && !busy, onClick = { path = path.dropLast(1); status = "" }) { Text("↑ Вверх") }
             Text(if (gaming) "G:\\" + path.drop(1).joinToString("\\") else (listOf("/home/dizzy")+path).joinToString("/"),Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+            if (gaming) TextButton(onClick = {
+                pageScroll = !pageScroll
+                graphics.edit().putBoolean("steamPageScroll", pageScroll).apply()
+                status = if (pageScroll) "Steam Linux · выберите список в библиотеке. Колесо отправляет Page Up и Page Down"
+                    else "Steam Linux · обычная прокрутка колесом"
+            }) { Text(if (pageScroll) "Колесо · Страницы" else "Колесо · Обычно") }
             if (gaming) TextButton(onClick = {
                 fastSteam = !fastSteam
                 graphics.edit().putBoolean("steamFast", fastSteam).apply()

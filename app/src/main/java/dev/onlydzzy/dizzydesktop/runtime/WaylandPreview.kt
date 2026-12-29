@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.Channel
 
+private class ArmGraphicsFailed : Exception()
 private class SteamInstalled : Exception()
 private class SteamHelperFailed : IllegalStateException("Steam Linux · не удалось запустить steamwebhelper")
 
@@ -22,6 +23,7 @@ internal object WaylandPreview {
     private val nativeLibrary = lazy { System.loadLibrary("dizzy_wayland") }
 
     private val clearStaleSessions = lazy { Regex("wl-[0-9]+") }
+    private val armLock = kotlinx.coroutines.sync.Mutex()
     private val wineLock = kotlinx.coroutines.sync.Mutex()
     private var cleaned = false
 
@@ -53,7 +55,8 @@ internal object WaylandPreview {
         withContext(Dispatchers.IO) {
             nativeLibrary.value
             val wine = DesktopBackend.isWine(desktopArgs)
-            val steam = desktopArgs == DesktopBackend.steamLinux
+            val steam = DesktopBackend.isSteam(desktopArgs)
+            val arm = desktopArgs == DesktopBackend.steamArm
             val browser = firefox && desktopArgs == null
             suspend fun runSession(allowGpu: Boolean) {
                 val directory = sessionDirectory(cacheDir)
@@ -68,7 +71,7 @@ internal object WaylandPreview {
                         if (!wine && (firefox || desktopArgs != null) && !DesktopBackend.shellControls(desktopArgs)) audio = manager.startAudio(directory)
                         val size = viewport.get()
                         val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs,
-                            size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576, onStage)
+                            size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576, onStage, allowGpu)
                         else if (firefox) manager.launchFirefox(directory, profileId, allowGpu) else manager.launchWaylandClient(directory)
                         client = running
                         val wevError = AtomicReference("")
@@ -117,6 +120,9 @@ internal object WaylandPreview {
                         var browserStartedAt: Long? = null
                         var nextReport = 0L
                         var lastSize = 0L
+                        var checkArmMode = arm && directory.resolve("arm-gpu").isFile
+                        var gpuChecks = if (checkArmMode && directory.resolve("arm-turnip").isFile) 12 else 0
+                        var nextGpuCheck = 0L
                         suspend fun checkClient() {
                             if (steam && !steamReady && android.os.SystemClock.elapsedRealtime() >= nextReport) {
                                 val now = android.os.SystemClock.elapsedRealtime()
@@ -127,7 +133,22 @@ internal object WaylandPreview {
                                 // The helper can abort several times immediately after installation.
                                 if (stage == "browser") {
                                     val started = browserStartedAt ?: now.also { browserStartedAt = it }
-                                    steamReady = now - started >= 10_000
+                                    val elapsed = now - started
+                                    // Stop waiting even if a driver reports stale/blank pixels.
+                                    steamReady = elapsed >= 90_000 || (elapsed >= 10_000 && (!arm || hasContent(handle)))
+                                }
+                            }
+                            if (checkArmMode && android.os.SystemClock.elapsedRealtime() >= nextGpuCheck) {
+                                nextGpuCheck = android.os.SystemClock.elapsedRealtime() + 5000
+                                if (directory.resolve("arm-helper-cpu").isFile) {
+                                    manager.reportArmHelperFallback()
+                                    checkArmMode = false
+                                } else if (gpuChecks > 0 && directory.resolve("arm-helper").isFile) {
+                                    gpuChecks--
+                                    if (armHelperHasKgsl(directory.resolve("arm-helper"))) {
+                                        manager.reportArmGpu()
+                                        gpuChecks = 0
+                                    }
                                 }
                             }
                             if (desktopArgs == DesktopBackend.orbitArgs && android.os.SystemClock.elapsedRealtime() >= nextReport) {
@@ -139,16 +160,24 @@ internal object WaylandPreview {
                                 }
                             }
                             syncWindow()
-                            if (steam && !running.isAlive) {
+                            val exited = !running.isAlive
+                            if (steam && exited) {
                                 if (File(directory, "steam-installed").isFile) throw SteamInstalled()
+                                // PRoot can exit cleanly even if its guest reported an error.
+                                if (arm && !steamReady && (running.exitValue() != 0 || directory.resolve("arm-error").isFile) &&
+                                    directory.resolve("arm-gpu").isFile && directory.resolve("arm-helper").isFile) {
+                                    throw ArmGraphicsFailed()
+                                }
                                 val failures = File(directory, "webhelper-failures")
                                 if (failures.isFile && failures.readLines().size >= 3) throw SteamHelperFailed()
                             }
-                            if ((wine || (steam && steamReady)) && !running.isAlive && running.exitValue() == 0) {
+                            if ((wine || (steam && steamReady)) && exited && running.exitValue() == 0) {
                                 onWindowAction(4)
                                 throw kotlinx.coroutines.CancellationException("Client closed")
                             }
-                            check(running.isAlive) {
+                            check(!exited) {
+                                if (arm) error(File(directory, "arm-error").takeIf { it.isFile }?.readText()?.take(300)
+                                    ?: "Steam ARM64 завершился (код ${running.exitValue()})")
                                 val logFile = File(directory, "client.log")
                                 val log = if (desktopArgs == DesktopBackend.wevArgs) wevError.get() else if (logFile.isFile) logFile.inputStream().use {
                                     val bytes = ByteArray(4096)
@@ -216,6 +245,7 @@ internal object WaylandPreview {
                 }
             }
             try {
+                if (arm) check(armLock.tryLock()) { "Закройте другое окно Steam ARM64" }
                 if (wine) check(wineLock.tryLock()) { "Сначала закройте другое приложение Wine" }
                 try {
                     try {
@@ -225,11 +255,16 @@ internal object WaylandPreview {
                         onStage(SteamProgress("Обновление установлено · запускаем Steam"))
                         runSession(true)
                     }
+                } catch (_: ArmGraphicsFailed) {
+                    currentCoroutineContext().ensureActive()
+                    onStage(SteamProgress("Сбой запуска с GPU · повторяем на CPU"))
+                    runSession(false)
                 } catch (_: SteamHelperFailed) {
                     onStage(SteamProgress("Перезапускаем интерфейс Steam"))
                     kotlinx.coroutines.delay(3000)
                     runSession(true)
                 } finally {
+                    if (arm) armLock.unlock()
                     if (wine) wineLock.unlock()
                 }
             } catch (e: Exception) {
@@ -244,6 +279,7 @@ internal object WaylandPreview {
     @JvmStatic private external fun takeText(handle: Long): String?
     @JvmStatic private external fun open(path: String): Long
     @JvmStatic private external fun output(handle: Long, surface: Surface?)
+    @JvmStatic private external fun hasContent(handle: Long): Boolean
     @JvmStatic private external fun dispatch(handle: Long, kind: Int, tapX: Float, tapY: Float): Int
     @JvmStatic private external fun close(handle: Long)
 }

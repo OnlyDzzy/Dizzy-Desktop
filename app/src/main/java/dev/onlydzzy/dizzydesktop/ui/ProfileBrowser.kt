@@ -24,6 +24,14 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
     val context = LocalContext.current
     val graphics = remember { context.getSharedPreferences("graphics", android.content.Context.MODE_PRIVATE) }
     var fastSteam by remember { mutableStateOf(graphics.getBoolean("steamFast", true)) }
+    var armGpu by remember { mutableStateOf(graphics.getBoolean("armUseGpu", true)) }
+    var armStatus by remember { mutableStateOf("") }
+    LaunchedEffect(gaming, active) {
+        if (gaming && active) while (isActive) {
+            armStatus = graphics.getString("steamArmStatus", null).orEmpty()
+            delay(2000)
+        }
+    }
     var pageScroll by remember { mutableStateOf(graphics.getBoolean("steamPageScroll", false)) }
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
@@ -136,6 +144,12 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
         Row(Modifier.horizontalScroll(rememberScrollState()).height(40.dp)) {
             if (busy) TextButton(onClick = { transfer?.cancel(); status = "Отменено" }) { Text("Отмена") }
             if (gaming) {
+                Button(enabled = !busy, onClick = { launchProgram(DesktopBackend.steamArm) }) { Text("Steam ARM64") }
+                TextButton(onClick = {
+                    armGpu = !armGpu
+                    graphics.edit().putBoolean("armUseGpu", armGpu).apply()
+                    status = "Изменение графики вступит в силу после перезапуска Steam ARM64"
+                }) { Text(if (armGpu) "GPU · Авто" else "Только CPU") }
                 Button(enabled = !busy, onClick = { launchProgram(DesktopBackend.steamLinux) }) { Text("Steam Linux") }
                 Button(enabled = !busy, onClick = {
                     runOperation { _, files ->
@@ -165,7 +179,8 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
         key(path) {
             LazyColumn(Modifier.weight(1f)) {
                 if (gaming && path == games) item {
-                    Text("Steam · экспериментальный запуск. Устанавливайте игры в G:\\Название игры. Для запуска откройте папку игры и нажмите EXE.", style=MaterialTheme.typography.bodySmall)
+                    Text("ARM64 · " + armStatus.ifEmpty { "Отдельный профиль. Первая загрузка около 550 МиБ." }, style = MaterialTheme.typography.bodySmall)
+                    Text("Steam Linux · экспериментальный запуск. Устанавливайте игры в G:\\Название игры. Для запуска откройте папку игры и нажмите EXE.", style=MaterialTheme.typography.bodySmall)
                 }
                 if (rows.isEmpty() && !busy) item { Text("Нет файлов",Modifier.padding(10.dp)) }
                 items(rows, key={ it.name }) { entry ->

@@ -1,4 +1,12 @@
 #!/bin/dash
+if [ "${DIZZY_ARM_GPU:-}" != "" ] && [ "$#" = 2 ] && [ "$1" = -c ]; then
+    for home in /home/dizzy /root; do
+        arm="exec '$home/.local/share/Steam/steamrtarm64/steamwebhelper.sh'"
+        case "$2" in
+            "$arm "*) exec /bin/dash -c "exec /tmp/steam-arm-helper.sh${2#"$arm"}" ;;
+        esac
+    done
+fi
 prefix="exec '/home/dizzy/.local/share/Steam/steamrt64/steamwebhelper.sh'"
 if [ "$#" = 2 ] && [ "$1" = -c ]; then
     case "$2" in

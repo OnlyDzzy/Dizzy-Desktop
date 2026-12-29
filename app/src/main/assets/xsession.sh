@@ -40,6 +40,10 @@ case "${1##*/}" in
     libreoffice) shift; set -- /usr/lib/libreoffice/program/soffice.bin -env:UserInstallation=file:///root/.config/libreoffice/4 --norestore "$@" ;;
     vlc) shift; set -- /usr/bin/vlc -vv --no-one-instance ;;
 esac
+if [ "$1" = /tmp/steam-arm.sh ]; then
+    /bin/sh /tmp/steam-arm.sh
+    exit $?
+fi
 if [ "${2:-}" = "$HOME/.local/share/Steam/ubuntu12_32/steam" ]; then
     cd "$HOME/.local/share/Steam"
     export GALLIUM_DRIVER=softpipe __GLX_VENDOR_LIBRARY_NAME=mesa

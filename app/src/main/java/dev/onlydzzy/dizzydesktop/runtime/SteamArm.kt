@@ -1,0 +1,153 @@
+package dev.onlydzzy.dizzydesktop.runtime
+
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.io.File
+import java.util.zip.ZipInputStream
+
+internal data class ArmArchive(val name: String, val size: Long, val sha: String)
+
+internal fun steamArmArchives(manifest: String): List<ArmArchive> {
+    val pattern = Regex(""""file"\s+"([a-z0-9_]+\.zip\.[a-f0-9]{40})"\s*"size"\s*"(\d+)"\s*"sha2"\s*"([a-f0-9]{64})"""")
+    val archives = pattern.findAll(manifest).map {
+        ArmArchive(it.groupValues[1], it.groupValues[2].toLong(), it.groupValues[3])
+    }.toList()
+    require(manifest.startsWith("\"linuxarm64\"") && archives.size == 22 && archives.distinctBy { it.name }.size == archives.size)
+    // Valve's ARM64 updater installs all other components itself. Keep only the
+    // bootstrap and the libraries needed to run it without pressure-vessel.
+    return archives.filter { it.name.startsWith("bins_linuxarm64_linuxarm64.zip.") ||
+        it.name.startsWith("runtime_steamrtarm64_linuxarm64.zip.") }.also { require(it.size == 2) }
+}
+
+internal fun armEntry(raw: String): String {
+    val path = raw.replace('\\', '/').removeSuffix("/")
+    require(path.split('/').none { it.isBlank() || it == "." || it == ".." })
+    return path
+}
+
+// Only extract signed-in-APK manifest entries into a private, empty staging directory.
+// Copies entry bytes, never creates symlinks from untrusted ZIP metadata.
+internal suspend fun extractArmArchive(zip: File, stage: File) {
+    // Valve prefixes each ZIP with 20 bytes included in the manifest SHA-256.
+    ZipInputStream(zip.inputStream().buffered(65536).apply { java.io.DataInputStream(this).readFully(ByteArray(20)) }).use { archive ->
+        var count = 0
+        while (true) {
+            val entry = archive.nextEntry ?: break
+            count++
+            currentCoroutineContext().ensureActive()
+            if (entry.isDirectory) continue
+            val source = armEntry(entry.name)
+            val path = when {
+                source == "steamrtarm64/steam" -> source
+                source.endsWith("/usr-mtree.txt.gz") -> "arm-runtime/mtree.txt.gz"
+                source.startsWith("steamrtarm64/pv-runtime/steam-runtime-steamrt/steamrt3c_platform_") &&
+                    "/files/lib/aarch64-linux-gnu/" in source -> "arm-runtime/lib/" + source.substringAfter("/files/lib/aarch64-linux-gnu/")
+                else -> continue
+            }
+            val file = File(stage, path)
+            file.parentFile!!.mkdirs()
+            file.outputStream().use { archive.copyTo(it, 65536) }
+            if (path.endsWith(".sh") || path.startsWith("steamrtarm64/") && !path.substringAfterLast('/').contains('.'))
+                check(file.setExecutable(true, true))
+        }
+        check(count > 0) { "Архив Valve не распознан" }
+    }
+}
+
+internal suspend fun installSteamArm(home: File, manifest: String, report: (SteamProgress) -> Unit) {
+    val root = File(home, ".local/share/Steam")
+    val client = root.resolve("steamrtarm64/steam")
+    val runtimeRoot = home.resolve("runtime-1")
+    val runtimeReady = runtimeRoot.resolve("arm-libs/libgtk-x11-2.0.so.0").isFile
+    if (client.canExecute() && runtimeReady) return
+    val archives = steamArmArchives(manifest).filter {
+        if (it.name.startsWith("bins_")) !client.canExecute() else !runtimeReady
+    }
+    val stage = File(home, ".install")
+    val downloads = File(home, ".downloads")
+    deleteTreeNoFollow(stage)
+    check(stage.mkdirs() && (downloads.isDirectory || downloads.mkdirs()))
+    val total = archives.sumOf { it.size }
+    var done = 0L
+    for ((i, pkg) in archives.withIndex()) {
+        val zip = File(downloads, pkg.name)
+        fun progress(bytes: Long) {
+            val value = done + bytes
+            report(SteamProgress("Steam ARM64 · пакет ${i+1} из ${archives.size}",
+                (value * 100 / total).toInt(), "${value / 1048576} из ${total / 1048576} МиБ"))
+        }
+        progress(0)
+        fetchSteamArm(pkg, zip, ::progress)
+        extractArmArchive(zip, stage)
+        done += pkg.size
+    }
+    if (!client.canExecute()) {
+        val binary = stage.resolve("steamrtarm64/steam")
+        check(binary.canExecute() && !client.exists()) { "Проверьте установку ARM64. Профиль сохранён." }
+        client.parentFile!!.mkdirs()
+        check(binary.renameTo(client))
+    }
+    if (!runtimeReady) {
+        createArmAliases(stage)
+        // Replace only generated files, after the new runtime has passed validation.
+        deleteTreeNoFollow(runtimeRoot)
+        check(stage.renameTo(runtimeRoot)) { "Не удалось сохранить Steam Runtime ARM64" }
+    }
+    deleteTreeNoFollow(downloads)
+}
+
+internal fun createArmAliases(stage: File) {
+    val runtime = File(stage, "arm-runtime")
+    val libs = runtime.resolve("lib")
+    val aliases = File(stage, "arm-libs").apply { mkdir() }
+    val link = Regex("""\./lib/aarch64-linux-gnu/([a-zA-Z0-9._+-]+) type=link link=([a-zA-Z0-9._+-]+)""")
+    java.util.zip.GZIPInputStream(runtime.resolve("mtree.txt.gz").inputStream()).bufferedReader().useLines { lines ->
+        for (line in lines) {
+            val (name, target) = link.matchEntire(line)?.destructured ?: continue
+            if (target.endsWith("-2.31.so") || name == "." || name == "..") continue
+            val file = libs.resolve(target)
+            if (file.isFile) java.nio.file.Files.createSymbolicLink(aliases.resolve(name).toPath(), file.relativeTo(aliases).toPath())
+        }
+    }
+    for (file in libs.listFiles().orEmpty()) {
+        if (file.isFile && (file.name.endsWith(".so") || ".so." in file.name) && !file.name.endsWith("-2.31.so") &&
+            !java.nio.file.Files.exists(aliases.resolve(file.name).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            java.nio.file.Files.createSymbolicLink(aliases.resolve(file.name).toPath(), file.relativeTo(aliases).toPath())
+    }
+    check(aliases.resolve("libgtk-x11-2.0.so.0").isFile) { "Не удалось подготовить Steam Runtime ARM64" }
+}
+
+// Positive evidence only. Android can hide procfs entries, and a device handle
+// alone is not proof that every Chromium compositor operation is accelerated.
+internal fun armHelperHasKgsl(marker: File, procRoot: File = File("/proc")): Boolean = runCatching {
+    val pid = marker.readText().trim().toInt()
+    val queue = ArrayDeque<Pair<Int, Int>>()
+    queue.add(pid to 0)
+    val seen = mutableSetOf<Int>()
+    while (queue.isNotEmpty() && seen.size < 24) {
+        val (id, depth) = queue.removeFirst()
+        if (!seen.add(id)) continue
+        val proc = procRoot.resolve(id.toString())
+        val cmd = runCatching { proc.resolve("cmdline").readText() }.getOrNull() ?: continue
+        val argv = cmd.split('\u0000')
+        val executable = argv.first().substringAfterLast('/')
+        if (executable != "steamwebhelper" && (depth == 0 || argv.first() != "/proc/self/exe")) continue
+        val tasks = proc.resolve("task").listFiles().orEmpty().take(128)
+        if (depth < 3) {
+            // Chromium can spawn its GPU process from a thread other than the main one.
+            for (thread in tasks) {
+                val children = runCatching { thread.resolve("children").readText() }.getOrNull() ?: continue
+                children.trim().split(' ').mapNotNull { it.toIntOrNull() }.forEach { queue.add(it to depth + 1) }
+            }
+        }
+        // The ARM build can keep the zygote command line after forking.
+        val gpuChild = "--type=gpu-process" in argv || ("--type=zygote" in argv && tasks.any {
+            runCatching { it.resolve("comm").readText().trim() }.getOrNull() == "GpuWatchdog"
+        })
+        if (depth != 0 && !gpuChild) continue
+        if (proc.resolve("fd").listFiles()?.any {
+                runCatching { java.nio.file.Files.readSymbolicLink(it.toPath()).toString() }.getOrNull() == "/dev/kgsl-3d0"
+            } == true) return true
+    }
+    false
+}.getOrDefault(false)

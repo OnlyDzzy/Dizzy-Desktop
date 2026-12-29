@@ -34,7 +34,7 @@ private fun StepRow(number: Int, active: Int, label: String) {
 @Composable
 internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: List<String>?, russian: Boolean, toggleLayout: () -> Unit, active: Boolean, manager: DebianRuntimeManager, launchApp: (String) -> Unit, exclusive: Boolean, task: DesktopTask, stack: WindowStack, updateApps: (Map<String,List<String>>) -> Unit) {
     if (initial == "Files" || initial == "Steam") {
-        ProfileBrowser(manager, initial == "Steam", active) { args -> stack.open(if (args == DesktopBackend.steamLinux) "Steam Linux" else if (DesktopBackend.isProton(args)) args.last().substringAfterLast('/') + " · Proton" else args.last().substringAfterLast('/') + " · Wine", args) }
+        ProfileBrowser(manager, initial == "Steam", active) { args -> stack.open(if (args == DesktopBackend.steamArm) "Steam ARM64" else if (args == DesktopBackend.steamLinux) "Steam Linux" else if (DesktopBackend.isProton(args)) args.last().substringAfterLast('/') + " · Proton" else args.last().substringAfterLast('/') + " · Wine", args) }
         return
     }
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -82,7 +82,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 Text(task.session.wevEvent, Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                     color = Color(0xff62f5d4), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
             }
-            if (desktopArgs == DesktopBackend.steamLinux && error != null) {
+            if (DesktopBackend.isSteam(desktopArgs) && error != null) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                     Text("Steam не запустился", style = MaterialTheme.typography.titleLarge)
                     Text(error.orEmpty(), Modifier.padding(vertical = 8.dp))
@@ -111,7 +111,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                         onFailure = { message ->
                             val reason = message ?: defaultError
                             android.util.Log.w("DizzyWindow", "$initial: $reason")
-                            if (desktopArgs == DesktopBackend.steamLinux) {
+                            if (DesktopBackend.isSteam(desktopArgs)) {
                                 error = reason.takeLast(500)
                             } else {
                                 android.widget.Toast.makeText(appContext, reason, android.widget.Toast.LENGTH_LONG).show()
@@ -119,7 +119,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                             }
                         },
                     )
-                    if (!framePresented && desktopArgs == DesktopBackend.steamLinux) {
+                    if (!framePresented && DesktopBackend.isSteam(desktopArgs)) {
                         val progress = task.session.steamStage
                         if (!progress.nativeWindow || !hasUpdaterFrame) SteamLoading(progress)
                     } else if (!framePresented) {

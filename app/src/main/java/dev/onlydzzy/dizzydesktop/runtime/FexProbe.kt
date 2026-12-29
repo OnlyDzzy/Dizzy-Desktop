@@ -281,7 +281,14 @@ internal suspend fun prepareWev(context: Context, session: File, builder: (File,
     fexCacheLock.withLock { unpack(context, session, builder, wevPackages, "/tmp/guest") }
 }
 
-private suspend fun download(pkg: Package, archive: File) {
+internal suspend fun fetchSteamArm(item: ArmArchive, zip: File, progress: (Long) -> Unit) {
+    val pkg = Package(item.name.substringBefore('.'), "https://client-update.akamai.steamstatic.com/${item.name}", item.size, item.sha)
+    if (zip.verified(pkg)) return
+    download(pkg, zip, progress)
+    check(zip.verified(pkg)) { "Не совпала сумма ${pkg.name}" }
+}
+
+private suspend fun download(pkg: Package, archive: File, progress: ((Long) -> Unit)? = null) {
     val connection = URI(pkg.url).toURL().openConnection() as HttpsURLConnection
     try {
         connection.connectTimeout = 15000
@@ -294,7 +301,9 @@ private suspend fun download(pkg: Package, archive: File) {
                 currentCoroutineContext().ensureActive()
                 val n = input.read(buffer)
                 if (n < 0) break
+                val previous = total
                 total += n
+                if (previous / 1048576 != total / 1048576 || total == pkg.size) progress?.invoke(total)
                 check(total <= pkg.size) { "Неверный размер пакета ${pkg.name}" }
                 out.write(buffer, 0, n)
             }

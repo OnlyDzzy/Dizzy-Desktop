@@ -1,8 +1,13 @@
-// x86-64 guest only. FEX may not expose a guest robust-list head.
-// Keep the guest list separate from the ARM host's pthread state.
+// Steam expects the current thread's glibc robust-list head. Some PRoot
+// sessions expose no head. Keep that fallback local to this thread.
 typedef unsigned long word;
 extern void *dlsym(void *, const char *);
 extern int *__errno_location(void);
+#if defined(__aarch64__)
+#define GET_ROBUST_LIST 100
+#else
+#define GET_ROBUST_LIST 274
+#endif
 extern int gettid(void);
 static __thread struct {
     void *next;
@@ -14,12 +19,12 @@ static __thread long (*forward)(long,word,word,word,word,word,word);
 
 long syscall(long nr, word a, word b, word c, word d, word e, word f) {
     if (!forward) forward = dlsym((void *)-1, "syscall");
-    if (nr == 274 && (!a || a == (word)gettid()) && b && c) {
+    if (nr == GET_ROBUST_LIST && (!a || a == (word)gettid()) && b && c) {
         int saved = *__errno_location();
         if (!registered) {
             long result = forward(nr,a,b,c,d,e,f);
             if (result == 0 && *(void **)b && *(word *)c == sizeof head) return 0;
-            if (result != -1 || *__errno_location() != 38) return result;
+            if (result != 0 && (result != -1 || *__errno_location() != 38)) return result;
             head.offset = -32;
             head.next = &head;
             registered = &head;

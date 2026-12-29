@@ -575,6 +575,20 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
     c.desktop.repaint = true;
 }
 
+// Called on the dispatch thread only while WebHelper starts. Xwayland can have
+// presented its empty root window long before Chromium paints a usable frame.
+#[no_mangle]
+pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPreview_hasContent(
+    _: JNIEnv,
+    _: JClass,
+    handle: jlong,
+) -> jni::sys::jboolean {
+    let session = unsafe { &*(handle as *const Session) };
+    session.compositor.base.as_ref().is_some_and(|frame| {
+        !resize::cleared(&frame.pixels, frame.width, frame.height)
+    }) as jni::sys::jboolean
+}
+
 #[no_mangle]
 pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPreview_dispatch(
     mut env: JNIEnv,

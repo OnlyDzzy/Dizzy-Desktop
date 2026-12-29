@@ -148,7 +148,7 @@ class DebianRuntimeManager(private val context: Context) {
     suspend fun remove() = withContext(Dispatchers.IO) { aptLock.withLock { if (rootfs.exists()) rootfs.deleteRecursively(); firefoxDir.deleteRecursively(); gpuDir.deleteRecursively() } }
 
 
-    private fun commandBuilder(command: List<String>, bindings: List<String> = emptyList(), binary: String = "libdizzyproot.so", user: Boolean = false): ProcessBuilder {
+    private fun commandBuilder(command: List<String>, bindings: List<String> = emptyList(), binary: String = "libdizzyproot.so", user: Boolean = false, home: File = userHome): ProcessBuilder {
         check(File(rootfs, ".dizzy-debian-installed").isFile) { "Debian is not installed" }
         ensureProfile()
         val proot = File(context.applicationInfo.nativeLibraryDir, binary)
@@ -158,8 +158,8 @@ class DebianRuntimeManager(private val context: Context) {
             proot.absolutePath,
             *(if (user) arrayOf("--link2symlink", "-i", "1000:1000") else arrayOf("-0")),
             "-R", rootfs.absolutePath,
-            "-b", "${userHome.absolutePath}:/root",
-            "-b", "${userHome.absolutePath}:/home/dizzy",
+            "-b", "${home.absolutePath}:/root",
+            "-b", "${home.absolutePath}:/home/dizzy",
             *bindings.toTypedArray(),
             *command.toTypedArray(),
         ).apply {
@@ -438,7 +438,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 
     internal fun gameCommand(parts: List<String>, name: String) = protonCommand(userHome, parts, name)
 
-    internal suspend fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576, onStage: (SteamProgress) -> Unit = {}): Process {
+    internal suspend fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576, onStage: (SteamProgress) -> Unit = {}, allowGpu: Boolean = true): Process {
         val wine = DesktopBackend.isWine(args)
         var wow = false
         if (wine && args != DesktopBackend.wineArgs && args != DesktopBackend.orbitArgs) {
@@ -448,6 +448,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         }
         val mounts = mutableListOf<String>()
         val steam = args == DesktopBackend.steamLinux
+        val arm = args == DesktopBackend.steamArm
         val proton = DesktopBackend.isProton(args)
         if (proton) {
             val parts = args.last().removePrefix(WINE_HOME).split('/')
@@ -459,7 +460,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             context.assets.open(client.name).use { input -> client.outputStream().use { input.copyTo(it) } }
             check(client.setExecutable(true, true)) { "Не удалось подготовить игру" }
         }
-        val x11 = steam || proton || DesktopBackend.needsX11(args.first())
+        val x11 = arm || steam || proton || DesktopBackend.needsX11(args.first())
         val env = mutableListOf("/usr/bin/env", "GSETTINGS_BACKEND=memory", "NO_AT_BRIDGE=1",
             "PULSE_SERVER=unix:/tmp/pulse.sock", "XDG_RUNTIME_DIR=/tmp", "TMPDIR=/tmp", "WAYLAND_DISPLAY=wayland-0", "LANG=C.UTF-8")
         if (args == DesktopBackend.boxGameArgs) {
@@ -568,12 +569,12 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         }
         val shm = File(directory, "shm").apply { mkdir() }
         if (x11) {
-            if (steam || proton) {
-                if (steam) onStage(SteamProgress("Подготавливаем графические компоненты Debian"))
+            if (steam || arm || proton) {
+                if (steam || arm) onStage(SteamProgress("Подготавливаем графические компоненты Debian"))
                 val installed = DebianIndex.installed(rootfs)
-                if ("xkb-data" !in installed) installPackage("xkb-data", bootstrapSteam = steam)
+                if ("xkb-data" !in installed) installPackage("xkb-data", bootstrapSteam = steam || arm)
                 if (steam && "xz-utils" !in installed) installPackage("xz-utils")
-                if (steam && "lsof" !in installed) installPackage("lsof")
+                if ((steam || arm) && "lsof" !in installed) installPackage("lsof")
                 if ("x11-xkb-utils" !in installed) installPackage("x11-xkb-utils")
                 if (!DesktopBackend.support.take(4).all { it in installed }) {
                     if ("xwayland" in installed) aptLock.withLock { apt(installOptions("xwayland")) }
@@ -583,10 +584,11 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             check(DesktopBackend.support.take(4).all { it in DebianIndex.installed(rootfs) }) {
                 "Откройте каталог Debian и установите xwayland с компонентами запуска"
             }
+            if (arm) prepareArmSession(directory, mounts, env, onStage, allowGpu)
             val script = File(directory, "xsession.sh")
             context.assets.open("xsession.sh").use { input -> script.outputStream().use { input.copyTo(it) } }
             env += "DISPLAY=:" + java.security.SecureRandom().nextInt(50000).plus(1000)
-            val (w, h) = if (steam) clientViewport(width, height, false)
+            val (w, h) = if (steam || arm) clientViewport(width, height, false)
                 else width.coerceIn(320, 2048) to height.coerceIn(180, 1536)
             env += "XWAYLAND_GEOMETRY=${w}x$h"
             env += listOf("/bin/sh", "/tmp/xsession.sh")
@@ -595,15 +597,103 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         }
         val process = commandBuilder(env + args,
             listOf("-b", "${directory.absolutePath}:/tmp", "-b", "${shm.absolutePath}:/dev/shm") + mounts,
-            "libfoxproot.so", user = x11)
+            "libfoxproot.so", user = x11, home = if (arm) armHome else userHome)
         if (args != DesktopBackend.wevArgs) process.redirectOutput(File(directory, "client.log"))
         return process.start()
     }
 
+    private val armHome = File(context.noBackupFilesDir, "steam-arm64")
     private val gpuDir = File(context.filesDir, if (BuildConfig.TEST_LVP) "linux/gpu-test" else "linux/gpu-38")
     private val graphics = context.getSharedPreferences("graphics", Context.MODE_PRIVATE)
     private val gpuLib = "/opt/gpu/usr/lib/aarch64-linux-gnu"
     private val browserLibs = "/opt/dizzy/usr/lib/aarch64-linux-gnu:/opt/dizzy/usr/lib/firefox-esr:/opt/audio/usr/lib/aarch64-linux-gnu:/opt/audio/usr/lib/aarch64-linux-gnu/pulseaudio"
+
+    private fun ensureGpuFiles() = synchronized(gpuGate) {
+        if (!gpuDir.isDirectory) {
+            val partial = File(gpuDir.parentFile, "gpu.partial")
+            partial.deleteRecursively()
+            try {
+                context.assets.open("gpu.tgz").use { extractStream(it, partial) }
+                check(partial.renameTo(gpuDir))
+            } finally { partial.deleteRecursively() }
+        }
+    }
+
+    private suspend fun prepareArmSession(directory: File, mounts: MutableList<String>, env: MutableList<String>,
+        report: (SteamProgress) -> Unit, allowGpu: Boolean) {
+        val pages = Os.sysconf(android.system.OsConstants._SC_PAGESIZE)
+        check(pages == 4096L) { "Размер страницы $pages байт. Для этого клиента Valve нужны страницы 4096 байт. Выберите Steam Linux." }
+        val home = armHome
+        check(home.isDirectory || home.mkdirs())
+        bindNetwork(directory, mounts)
+        env += listOf("HOME=/home/dizzy", "SSL_CERT_FILE=/tmp/ca-certificates.crt")
+        report(SteamProgress("Steam ARM64 · проверяем Turnip и Vulkan"))
+        ensureGpuFiles()
+        mounts += listOf("-b", "$gpuDir:/opt/gpu")
+        val softwareTest = BuildConfig.TEST_LVP
+        val icd = if (softwareTest) "lvp_icd.json" else "freedreno_icd.aarch64.json"
+        val gpuEnv = listOf("VK_DRIVER_FILES=$gpuLib/$icd",
+            "VK_ICD_FILENAMES=$gpuLib/$icd",
+            "__EGL_VENDOR_LIBRARY_FILENAMES=/opt/gpu/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+            "LIBGL_DRIVERS_PATH=$gpuLib/dri", "MESA_LOADER_DRIVER_OVERRIDE=zink", "GALLIUM_DRIVER=zink")
+        val probeLog = File(directory, "arm-probe.log")
+        val testEnv = if (softwareTest) listOf("LIBGL_ALWAYS_SOFTWARE=true", "LP_NUM_THREADS=2") else emptyList()
+        val automatic = graphics.getBoolean("armUseGpu", true)
+        val kgsl = File("/dev/kgsl-3d0").exists()
+        var reason = if (!allowGpu) "сбой запуска с GPU" else if (!automatic) "выбран вручную" else "нет KGSL"
+        val gpu = allowGpu && automatic && (kgsl || softwareTest) && run {
+            val probe = commandBuilder(env + gpuEnv + testEnv + listOf("LD_LIBRARY_PATH=$gpuLib:/usr/lib/aarch64-linux-gnu:/home/dizzy/runtime-1/arm-libs", "/opt/gpu/probe", if (softwareTest) "software" else "turnip"),
+                listOf("-b", "$directory:/tmp") + mounts, "libfoxproot.so", user = true, home = home)
+                .redirectOutput(probeLog).start()
+            if (!probe.waitFor(35, TimeUnit.SECONDS)) {
+                probe.destroyForcibly()
+                reason = "тайм-аут проверки GPU"
+                false
+            } else {
+                reason = "тест Vulkan/EGL · код ${probe.exitValue()}"
+                gpuProbePassed(probe.exitValue(), probeLog.readText(), softwareTest)
+            }
+        }
+        val mode = when {
+            !gpu -> "CPU · $reason"
+            softwareTest -> "Тест · программный Vulkan"
+            else -> "Turnip · тест пройден, WebHelper не подтверждён"
+        }
+        graphics.edit().putString("steamArmStatus", mode).apply()
+        android.util.Log.i("DizzyArm", mode)
+        if (gpu) {
+            // Do not change Xwayland or the launcher GLX visual selection.
+            // Apply Mesa overrides only when spawning Chromium.
+            env += "DIZZY_ARM_ICD=$gpuLib/$icd"
+            directory.resolve("arm-gpu").createNewFile()
+            if (!softwareTest) directory.resolve("arm-turnip").createNewFile()
+        }
+        env += "DIZZY_ARM_GPU=" + if (gpu) "1" else "0"
+        val manifest = context.assets.open("steam-arm64.manifest").bufferedReader().use { it.readText() }
+        installSteamArm(home, manifest, report)
+        report(SteamProgress("Steam ARM64 · $mode"))
+        val passwd = File(directory, "passwd")
+        passwd.writeText(File(rootfs, "etc/passwd").readLines().filterNot { it.split(":").getOrNull(2) == "1000" }.joinToString("\n") + "\ndizzy:x:1000:1000:Dizzy:/home/dizzy:/bin/sh\n")
+        val hosts = File(directory, "hosts").apply { writeText("127.0.0.1 localhost localhost.localdomain\n") }
+        mounts += listOf("-b", "$passwd:/etc/passwd", "-b", "$hosts:/etc/hosts")
+        check(File(directory,"loopback").mkdir())
+        for (name in listOf("steam-arm.sh", "steam-arm.so", "steam-arm-helper.sh", "steam-lsof.sh", "steam-shell.sh")) {
+            val file = File(directory, name)
+            context.assets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }
+            check(file.setExecutable(true, true))
+        }
+        mounts += listOf("-b", "${File(rootfs, "usr/bin/lsof")}:/usr/bin/dizzy-lsof",
+            "-b", "$directory/steam-lsof.sh:/usr/bin/lsof")
+        // The native client probes the same legacy PCI path as steamrt64.
+        directory.resolve("pci-devices").createNewFile()
+        mounts += listOf("-b", "$directory/pci-devices:/proc/bus/pci/devices")
+        if (home.resolve(".local/share/Steam/steamrtarm64/steamwebhelper.sh").isFile) {
+            directory.resolve("crash_reporter.cfg").writeText("[Config]\nProductName=SteamWebHelper\nProductVersion=1.0\n")
+            mounts += listOf("-b", "$directory/crash_reporter.cfg:/home/dizzy/.local/share/Steam/steamrtarm64/crash_reporter.cfg",
+                "-b", "$directory/crash_reporter.cfg:/root/.local/share/Steam/steamrtarm64/crash_reporter.cfg")
+            mounts += listOf("-b", "$directory/steam-shell.sh:/usr/bin/sh!", "-b", "$directory/steam-shell.sh:/bin/sh!")
+        } else env += "DIZZY_ARM_INSTALL=1"
+    }
 
     private fun prepareGpu(directory: File, profileId: String): Boolean = synchronized(gpuGate) {
         fun report(message: String): Boolean {
@@ -620,14 +710,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             return report("Прошлый запуск не завершён · обычный режим")
         }
         try {
-            if (!gpuDir.isDirectory) {
-                val partial = File(gpuDir.parentFile, "gpu.partial")
-                partial.deleteRecursively()
-                try {
-                    context.assets.open("gpu.tgz").use { extractStream(it, partial) }
-                    check(partial.renameTo(gpuDir))
-                } finally { partial.deleteRecursively() }
-            }
+            ensureGpuFiles()
             val log = File(directory, "probe.log")
             fun probe(software: Boolean): Boolean {
                 val process = firefoxCommand(directory, firefoxDir,
@@ -660,6 +743,15 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         }
     }
 
+    internal fun reportArmHelperFallback() {
+        graphics.edit().putString("steamArmStatus", "CPU · повторные запуски WebHelper").apply()
+        android.util.Log.i("DizzyArm", "CPU · повторные запуски WebHelper")
+    }
+
+    internal fun reportArmGpu() {
+        graphics.edit().putString("steamArmStatus", "Turnip · WebHelper открыл KGSL").apply()
+    }
+
     internal fun graphicsStatus(profileId: String) = graphics.getString("status-$profileId", "нет данных") ?: "нет данных"
 
     internal suspend fun runGraphicsBenchmark(profileId: String): String = withContext(Dispatchers.IO) {
@@ -668,12 +760,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                 return@withContext "Turnip недоступен: Android не предоставил /dev/kgsl-3d0"
             }
             runCatching {
-                if (!gpuDir.isDirectory) {
-                    val partial = File(gpuDir.parentFile, "gpu.partial")
-                    partial.deleteRecursively()
-                    context.assets.open("gpu.tgz").use { extractStream(it, partial) }
-                    check(partial.renameTo(gpuDir))
-                }
+                ensureGpuFiles()
                 val directory = sessionDirectoryForGpu()
                 try {
                     val log = File(directory, "benchmark.log")

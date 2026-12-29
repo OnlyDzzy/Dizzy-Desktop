@@ -36,7 +36,7 @@ internal fun WaylandPreviewView(
     onFailure: (String?) -> Unit,
     onUpdaterFrame: (Boolean) -> Unit = {},
 ) {
-    val isSteam = desktopArgs == dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.steamLinux
+    val isSteam = dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.isSteam(desktopArgs)
     val context = androidx.compose.ui.platform.LocalContext.current
     val graphics = remember(context) { context.getSharedPreferences("graphics", android.content.Context.MODE_PRIVATE) }
     val fastSteam = remember(session) {

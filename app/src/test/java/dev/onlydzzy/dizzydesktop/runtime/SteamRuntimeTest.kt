@@ -20,16 +20,18 @@ class SteamRuntimeTest {
         val root = File(tmp.root, "libraries")
         val cache = SteamLibraries(root, "first")
         val stage = tmp.newFolder("guest")
-        assertFalse(cache.ready())
+        assertEquals("Нет сохранённых библиотек", cache.rebuildReason())
         val files = listOf("usr/lib/i386-linux-gnu/ld-linux.so.2", "usr/lib/x86_64-linux-gnu/libc.so.6",
             "usr/lib/x86_64-linux-gnu/libX11.so.6", "usr/share/X11/xkb/rules/evdev")
         for (path in files) File(stage, path).apply { parentFile!!.mkdirs(); writeText("ok") }
         cache.publish(stage)
-        assertTrue(cache.ready())
-        assertFalse(SteamLibraries(root, "second").ready())
+        assertNull(SteamLibraries(root, "first").rebuildReason())
+        assertEquals("Версия пакетов не совпадает", SteamLibraries(root, "second").rebuildReason())
         assertTrue(runCatching { cache.publish(tmp.newFolder("partial")) }.isFailure)
-        assertTrue(cache.ready())
+        assertNull(SteamLibraries(root, "first").rebuildReason())
         File(root, files.first()).writeText("")
-        assertFalse(cache.ready())
+        assertEquals("Файл отсутствует или пуст · ld-linux.so.2", cache.rebuildReason())
+        assertTrue(File(root, ".dizzy-packages").delete())
+        assertEquals("Нет метки версии библиотек", cache.rebuildReason())
     }
 }

@@ -58,11 +58,11 @@ if [ "${2:-}" = "$HOME/.local/share/Steam/ubuntu12_32/steam" ]; then
         touch /tmp/steam-installed
         exit 0
     fi
-    echo unpack > /tmp/steam-stage
     runtime=ubuntu12_32/steam-runtime
     lib="$PWD/$runtime"
     if [ -f "$runtime.tar.xz" ] && ! cmp -s "$runtime.tar.xz.checksum" "$runtime/.dizzy-tools"; then
         mkdir -p "$runtime"
+        echo unpack > /tmp/steam-stage
         tar -b 256 -xJf "$runtime.tar.xz" -C ubuntu12_32 --no-same-owner --wildcards 'steam-runtime/usr/lib/i386-linux-gnu/*' 'steam-runtime/lib/i386-linux-gnu/*' 'steam-runtime/usr/lib/x86_64-linux-gnu/*' 'steam-runtime/lib/x86_64-linux-gnu/*' 'steam-runtime/usr/libexec/*'
         cp "$runtime.tar.xz.checksum" "$runtime/.dizzy-tools"
     fi

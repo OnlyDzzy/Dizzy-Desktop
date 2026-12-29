@@ -583,10 +583,11 @@ internal suspend fun prepareLinuxSteam(context: Context, session: File, home: Fi
     }
     val guest = File(context.filesDir, "linux/steam-libraries")
     val libraries = SteamLibraries(guest, steamLibraries.joinToString("\n") { it.sha })
-    if (!libraries.ready()) {
+    val reason = libraries.rebuildReason()
+    if (reason != null) {
         onStage(SteamProgress("Готовим пакеты Steam"))
         unpack(context, session, builder, steamLibraries, "/tmp/guest",
-            SteamPackageProgress(steamLibraries.size, onStage))
+            SteamPackageProgress(steamLibraries.size, reason, onStage))
         onStage(SteamProgress("Проверяем загрузчик Steam"))
         val loader = "/tmp/guest/usr/lib/i386-linux-gnu/ld-linux.so.2"
         runFexStep(session, builder, "FEX i386", "/tmp/usr/bin/FEX", loader, "--version")

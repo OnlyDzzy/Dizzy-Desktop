@@ -11,7 +11,7 @@ internal data class SteamProgress(
     val nativeWindow: Boolean = false,
 )
 
-internal class SteamPackageProgress(private val total: Int, private val report: (SteamProgress) -> Unit) {
+internal class SteamPackageProgress(private val total: Int, private val reason: String, private val report: (SteamProgress) -> Unit) {
     private var verified = 0
 
     // Downloads finish concurrently. Keep the counter and delivery in the same order.
@@ -24,7 +24,7 @@ internal class SteamPackageProgress(private val total: Int, private val report: 
     }
 
     private fun stage(label: String, count: Int) =
-        SteamProgress(label, count * 100 / total, "Пакеты · $count из $total")
+        SteamProgress("$label\n$reason", count * 100 / total, "Пакеты · $count из $total")
 }
 
 /** One reader per PRoot session. Both the installer and the installed client use app.log. */

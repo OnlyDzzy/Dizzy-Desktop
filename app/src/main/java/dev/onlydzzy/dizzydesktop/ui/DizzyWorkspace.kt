@@ -68,8 +68,10 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
     val manager = remember { DebianRuntimeManager(context.applicationContext) }
     var apps by remember { mutableStateOf(emptyMap<String,List<String>>()) }
     val view = androidx.compose.ui.platform.LocalView.current
-    DisposableEffect(view, stack.keepAwake) {
-        view.keepScreenOn = stack.keepAwake
+    // External pointer events may never reset the phone display's idle timer.
+    val awake = stack.keepAwake || stack.destination != null
+    DisposableEffect(view, awake) {
+        view.keepScreenOn = awake
         onDispose { view.keepScreenOn = false }
     }
     LaunchedEffect(menu, stack.tasks.size) { apps = withContext(Dispatchers.IO) { manager.desktopApps() } }

@@ -55,8 +55,8 @@ internal fun WaylandPreviewView(
         // phones.
         val width = view.width * renderPercent / 100f
         val height = view.height * renderPercent / 100f
-        val (w, h) = dev.onlydzzy.dizzydesktop.runtime.steamViewport(
-            width.toInt().coerceAtLeast(320), height.toInt().coerceAtLeast(180), fastSteam)
+        val (w, h) = dev.onlydzzy.dizzydesktop.runtime.clientViewport(
+            width.toInt(), height.toInt(), fastSteam)
         viewport.set(BrowserInput(if (focused) -2 else -3, w.toFloat(), h.toFloat()))
     }
     val action by rememberUpdatedState(onWindowAction)
@@ -266,6 +266,7 @@ internal fun WaylandPreviewView(
                 private var output: Surface? = null
 
                 override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                    updateViewport(view)
                     val surface = Surface(texture)
                     output = surface
                     session.attach(surface, LinuxSession.Observer({ text ->

@@ -438,7 +438,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 
     internal fun gameCommand(parts: List<String>, name: String) = protonCommand(userHome, parts, name)
 
-    suspend fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576, onStage: (String) -> Unit = {}): Process {
+    internal suspend fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576, onStage: (SteamProgress) -> Unit = {}): Process {
         val wine = DesktopBackend.isWine(args)
         var wow = false
         if (wine && args != DesktopBackend.wineArgs && args != DesktopBackend.orbitArgs) {
@@ -512,7 +512,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             if (steam || proton) {
                 bindNetwork(directory, mounts)
                 env += "SSL_CERT_FILE=/tmp/ca-certificates.crt"
-                if (steam) onStage("Проверяем библиотеки Steam")
+                if (steam) onStage(SteamProgress("Проверяем библиотеки Steam"))
                 val guest = prepareLinuxSteam(context, directory, userHome, builder, proton, onStage)
                 val passwd = File(directory, "passwd")
                 passwd.writeText(File(rootfs, "etc/passwd").readLines().filterNot { it.split(":").getOrNull(2) == "1000" }.joinToString("\n") + "\ndizzy:x:1000:1000:Dizzy:/home/dizzy:/bin/sh\n")
@@ -569,7 +569,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         val shm = File(directory, "shm").apply { mkdir() }
         if (x11) {
             if (steam || proton) {
-                if (steam) onStage("Подготавливаем графические компоненты Debian")
+                if (steam) onStage(SteamProgress("Подготавливаем графические компоненты Debian"))
                 val installed = DebianIndex.installed(rootfs)
                 if ("xkb-data" !in installed) installPackage("xkb-data", bootstrapSteam = steam)
                 if (steam && "xz-utils" !in installed) installPackage("xz-utils")
@@ -586,7 +586,9 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             val script = File(directory, "xsession.sh")
             context.assets.open("xsession.sh").use { input -> script.outputStream().use { input.copyTo(it) } }
             env += "DISPLAY=:" + java.security.SecureRandom().nextInt(50000).plus(1000)
-            env += "XWAYLAND_GEOMETRY=${width.coerceIn(320, 2048)}x${height.coerceIn(180, 1536)}"
+            val (w, h) = if (steam) clientViewport(width, height, false)
+                else width.coerceIn(320, 2048) to height.coerceIn(180, 1536)
+            env += "XWAYLAND_GEOMETRY=${w}x$h"
             env += listOf("/bin/sh", "/tmp/xsession.sh")
         } else {
             env += listOf("GDK_BACKEND=wayland", "QT_QPA_PLATFORM=wayland")

@@ -16,6 +16,7 @@ use wayland_server::{
 
 mod clipboard;
 mod desktop;
+mod resize;
 
 struct Connected;
 impl ClientData for Connected {
@@ -40,6 +41,8 @@ struct Compositor {
     window: Option<Window>,
     base: Option<Frame>,
     presented: bool,
+    steam: bool,
+    resized_at: Option<std::time::Instant>,
     started: std::time::Instant,
     desktop: desktop::Desktop,
     clipboard: clipboard::Clipboard,
@@ -523,6 +526,8 @@ fn new_session(path: &Path) -> Result<Session, Box<dyn std::error::Error>> {
             base: None,
             wine: path.with_file_name("wine-session").exists().then(Vec::new),
             presented: false,
+            steam: path.with_file_name("steam-session").exists(),
+            resized_at: None,
             started: std::time::Instant::now(),
             desktop: desktop::Desktop::default(),
             clipboard: Default::default(),
@@ -613,6 +618,10 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
                 .insert_client(stream, Arc::new(Connected))?;
         }
         if kind == -2 || kind == -3 {
+            let c = &mut session.compositor;
+            if c.steam && c.presented && c.desktop.output_size() != (tap_x as usize, tap_y as usize) {
+                c.resized_at = Some(std::time::Instant::now());
+            }
             session.compositor.active = kind == -2;
             session
                 .compositor
@@ -640,6 +649,16 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
         let c = &mut session.compositor;
         if std::mem::take(&mut c.desktop.repaint) {
             if let Some(base) = &c.base {
+                if let Some(start) = c.resized_at {
+                    if start.elapsed().as_secs() >= 4 {
+                        c.resized_at = None;
+                    } else if resize::cleared(&base.pixels, base.width, base.height) {
+                        // Leave the previous TextureView buffer in place. Retry on the
+                        // next dispatch even if no more commits arrive before timeout.
+                        c.desktop.repaint = true;
+                        return Ok(());
+                    }
+                }
                 c.presented = true;
                 let mixed = c.desktop.composite(base);
                 let pixels = mixed.as_deref().unwrap_or(&base.pixels);

@@ -346,7 +346,6 @@ internal fun LiveMonitor(modifier:Modifier, expanded: Boolean = false, task: Des
         val hz = android.system.Os.sysconf(android.system.OsConstants._SC_CLK_TCK)
         val cores = Runtime.getRuntime().availableProcessors()
         var lastTime = 0L
-        var lastCpu = 0L
         var previous = emptyList<ProcessReading>()
         var storage: Long? = null
         var nextStorage = 0L
@@ -355,17 +354,14 @@ internal fun LiveMonitor(modifier:Modifier, expanded: Boolean = false, task: Des
                 val info = android.app.ActivityManager.MemoryInfo()
                 context.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(info)
                 val disk = android.os.StatFs(context.filesDir.path)
-                val processes = if (appMode) dizzyProcesses() else emptyList()
+                val processes = dizzyProcesses(includePss = appMode)
                 val now = android.os.SystemClock.elapsedRealtime()
-                val cpu = Process.getElapsedCpuTime()
                 val elapsed = now - lastTime
                 val usage = when {
                     lastTime == 0L || elapsed < 100 -> null
-                    appMode -> processUsage(previous, processes, elapsed, hz, cores)
-                    else -> ((cpu-lastCpu).toFloat()/elapsed/cores).coerceIn(0f,1f)
+                    else -> processUsage(previous, processes, elapsed, hz, cores)
                 }
                 lastTime = now
-                lastCpu = cpu
                 previous = processes
                 val rss = processes.any { it.pss == null }
                 val memory = if (appMode) processes.sumOf { if (rss) it.rss else it.pss!! }
@@ -414,7 +410,7 @@ internal fun LiveMonitor(modifier:Modifier, expanded: Boolean = false, task: Des
                             Offset((i+1)*step,size.height*(1-b/peak)), 2.dp.toPx())
                     }
                 }
-                Text(if (appMode) "${s.processes} процессов · Dizzy и Linux" else "CPU основного процесса · последние 2 минуты", color = lilac, fontSize = 12.sp)
+                Text("CPU · Dizzy и Linux · ${s.processes} процессов · доля всех ядер", color = lilac, fontSize = 12.sp)
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Система", Modifier.clickable { appMode = false }.padding(8.dp), color = if (!appMode) ice else lilac)
@@ -460,7 +456,7 @@ internal fun LiveMonitor(modifier:Modifier, expanded: Boolean = false, task: Des
 private fun ResourceMeters(s: Sample, app: Boolean, large: Boolean) {
     fun amount(value: Long, total: Long) = if (app) "%.0f MiB".format(value / 1048576.0)
         else "%.1f / %.1f GiB".format(value / 1073741824.0, total / 1073741824.0)
-    Meter(8, if (app) "CPU всего" else "CPU Dizzy", s.cpu?.let { "%.1f%%".format(it * 100) } ?: "—", s.cpu ?: 0f, large)
+    Meter(8, "CPU Dizzy + Linux", s.cpu?.let { "%.1f%%".format(it * 100) } ?: "—", s.cpu ?: 0f, large)
     Meter(9, if (!app) "RAM" else if (s.rss) "Σ RSS" else "PSS",
         if (app && s.processes == 0) "—" else amount(s.ram,s.memory), s.ram.toFloat()/s.memory, large)
     Meter(10,"Диск",s.disk?.let { amount(it,s.capacity) } ?: "—", (s.disk ?: 0L).toFloat()/s.capacity, large)

@@ -76,9 +76,15 @@ impl Desktop {
         if !active {
             self.dismiss();
         }
-        let viewport = Some((width.clamp(320, 4096), height.clamp(180, 4096)));
-        self.repaint |= self.viewport != viewport;
-        self.viewport = viewport;
+        let size = (width.clamp(320, 4096), height.clamp(180, 4096));
+        if self.viewport != Some(size) {
+            self.repaint = true;
+            self.viewport = Some(size);
+            self.outputs.retain(Resource::is_alive);
+            for out in &self.outputs {
+                send_output_mode(out, size);
+            }
+        }
         if self.inactive == active {
             self.inactive = !active;
             let serial = self.next_serial();
@@ -555,6 +561,30 @@ wayland_server::delegate_dispatch!(Compositor: [wl_keyboard::WlKeyboard: ()] => 
 use wayland_server::protocol::{
     wl_data_device_manager as manager, wl_output, wl_subcompositor, wl_subsurface,
 };
+// Each session exposes one virtual monitor at scale 1 and 96 dpi.
+fn send_output_mode(out: &wl_output::WlOutput, (width, height): (i32, i32)) {
+    out.geometry(
+        0,
+        0,
+        (width * 254 + 480) / 960,
+        (height * 254 + 480) / 960,
+        wl_output::Subpixel::Unknown,
+        "Dizzy".into(),
+        "Desktop".into(),
+        wl_output::Transform::Normal,
+    );
+    out.mode(
+        wl_output::Mode::Current | wl_output::Mode::Preferred,
+        width,
+        height,
+        60000,
+    );
+    if out.version() >= 2 {
+        out.scale(1);
+        out.done();
+    }
+}
+
 impl GlobalDispatch<wl_output::WlOutput, ()> for Compositor {
     fn bind(
         state: &mut Self,
@@ -565,26 +595,7 @@ impl GlobalDispatch<wl_output::WlOutput, ()> for Compositor {
         init: &mut DataInit<'_, Self>,
     ) {
         let out = init.init(id, ());
-        out.geometry(
-            0,
-            0,
-            270,
-            152,
-            wl_output::Subpixel::Unknown,
-            "Dizzy".into(),
-            "Desktop".into(),
-            wl_output::Transform::Normal,
-        );
-        out.mode(
-            wl_output::Mode::Current | wl_output::Mode::Preferred,
-            1024,
-            576,
-            60000,
-        );
-        if out.version() >= 2 {
-            out.scale(1);
-            out.done();
-        }
+        send_output_mode(&out, state.desktop.viewport.unwrap_or((1024, 576)));
         state.desktop.outputs.retain(Resource::is_alive);
         state.desktop.outputs.push(out);
     }

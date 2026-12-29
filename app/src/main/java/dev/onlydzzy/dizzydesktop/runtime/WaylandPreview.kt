@@ -58,6 +58,7 @@ internal object WaylandPreview {
             suspend fun runSession(allowGpu: Boolean) {
                 val directory = sessionDirectory(cacheDir)
                 try {
+                    if (steam) File(directory, "steam-session").createNewFile()
                     if (wine) File(directory, "wine-session").createNewFile()
                     val handle = open(File(directory, "wayland-0").absolutePath)
                     check(handle != 0L) { "Wayland unavailable" }
@@ -67,7 +68,7 @@ internal object WaylandPreview {
                         if (!wine && (firefox || desktopArgs != null) && !DesktopBackend.shellControls(desktopArgs)) audio = manager.startAudio(directory)
                         val size = viewport.get()
                         val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs,
-                            size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576) { onStage(SteamProgress(it)) }
+                            size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576, onStage)
                         else if (firefox) manager.launchFirefox(directory, profileId, allowGpu) else manager.launchWaylandClient(directory)
                         client = running
                         val wevError = AtomicReference("")
@@ -82,7 +83,7 @@ internal object WaylandPreview {
                             }
                         }
                         var attached: Surface? = null
-                        var sent: BrowserInput? = null
+                        val resize = ClientResize(steam)
                         suspend fun pump(kind: Int, x: Float, y: Float): Boolean {
                             synchronized(target) {
                                 val current = target.get()
@@ -106,10 +107,8 @@ internal object WaylandPreview {
                         }
                         suspend fun syncWindow() {
                             val target = viewport.get() ?: return
-                            if (target != sent) {
-                                pump(target.kind, target.x, target.y)
-                                sent = target
-                            }
+                            val next = resize.update(target, android.os.SystemClock.elapsedRealtime()) ?: return
+                            pump(next.kind, next.x, next.y)
                         }
                         syncWindow()
                         val steamStart = android.os.SystemClock.elapsedRealtime()

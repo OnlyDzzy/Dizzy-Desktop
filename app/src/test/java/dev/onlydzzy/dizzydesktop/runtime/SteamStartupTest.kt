@@ -6,6 +6,18 @@ import org.junit.Test
 class SteamStartupTest {
     @get:org.junit.Rule val tmp = org.junit.rules.TemporaryFolder()
 
+    @Test fun packageProgressCountsVerifiedAndExtractedArchivesSeparately() {
+        val events = mutableListOf<SteamProgress>()
+        val progress = SteamPackageProgress(4) { events.add(it) }
+        val workers = List(4) { kotlin.concurrent.thread { progress.verifiedPackage() } }
+        workers.forEach { it.join() }
+        for (i in 0..4) progress.extractedPackages(i)
+        assertEquals(listOf(25, 50, 75, 100, 0, 25, 50, 75, 100), events.map { it.percent })
+        assertEquals("Пакеты · 4 из 4", events[3].amount)
+        assertEquals("Распаковываем библиотеки Steam", events[4].label)
+        assertEquals("Пакеты · 0 из 4", events[4].amount)
+    }
+
     @Test fun installedClientShowsActualProgressAndReturnsToStartup() {
         val log = tmp.newFile("app.log")
         val updater = SteamUpdater()

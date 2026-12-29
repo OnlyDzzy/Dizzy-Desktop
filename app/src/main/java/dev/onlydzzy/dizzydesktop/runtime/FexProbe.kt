@@ -303,7 +303,8 @@ private suspend fun download(pkg: Package, archive: File) {
 }
 
 private suspend fun unpack(context: Context, session: File, builder: (File, List<String>) -> ProcessBuilder,
-                           packages: List<Package>, destination: String) = coroutineScope {
+                           packages: List<Package>, destination: String,
+                           progress: SteamPackageProgress? = null) = coroutineScope {
     val downloads = kotlinx.coroutines.sync.Semaphore(4)
     val archives = packages.map { pkg -> async {
         val cache = pkg.cache(context)
@@ -319,10 +320,14 @@ private suspend fun unpack(context: Context, session: File, builder: (File, List
             }
         }
         check(archive.verified(pkg)) { "Не совпала контрольная сумма ${pkg.name}" }
+        progress?.verifiedPackage()
         archive
     } }.awaitAll()
     if (packages === winePackages) File(session, "guest").mkdir()
-    for ((pkg, archive) in packages.zip(archives)) {
+    progress?.extractedPackages(0)
+    for (index in packages.indices) {
+        val pkg = packages[index]
+        val archive = archives[index]
         val selected = if ((packages === winePackages || packages === steamLibraries) && pkg.name == "libc6") emptyList() else when (pkg.name) {
             "game-libs" -> gameLibraries.map { "./usr/lib/x86_64-linux-gnu/wine/x86_64-windows/$it.dll" }
             "wine32" -> listOf("./usr/lib/i386-linux-gnu/wine/i386-windows")
@@ -350,6 +355,7 @@ private suspend fun unpack(context: Context, session: File, builder: (File, List
         runFexStep(session, builder, "Распаковка ${pkg.name}", *command.toTypedArray())
         val cache = pkg.cache(context)
         if (!archive.renameTo(cache)) archive.delete()
+        progress?.extractedPackages(index + 1)
     }
 }
 
@@ -568,7 +574,7 @@ private val steamLibraries = listOf(
     graphicsPackages.filter { it.name in setOf("libllvm19", "libz3-4", "libelf1t64", "libedit2", "libtinfo6", "libxcb-present0", "libxcb-sync1", "libstdc++6", "libx11-6", "libxcb1", "libxau6", "libxdmcp6", "libbsd0", "libmd0") }
 
 internal suspend fun prepareLinuxSteam(context: Context, session: File, home: File,
-    builder: (File, List<String>) -> ProcessBuilder, proton: Boolean, onStage: (String) -> Unit): File = fexCacheLock.withLock {
+    builder: (File, List<String>) -> ProcessBuilder, proton: Boolean, onStage: (SteamProgress) -> Unit): File = fexCacheLock.withLock {
     val stage = File(session, "guest")
     if (proton) {
         unpack(context, session, builder, steamLibraries, "/tmp/guest")
@@ -578,15 +584,17 @@ internal suspend fun prepareLinuxSteam(context: Context, session: File, home: Fi
     val guest = File(context.filesDir, "linux/steam-libraries")
     val libraries = SteamLibraries(guest, steamLibraries.joinToString("\n") { it.sha })
     if (!libraries.ready()) {
-        onStage("Распаковываем библиотеки Steam")
-        unpack(context, session, builder, steamLibraries, "/tmp/guest")
+        onStage(SteamProgress("Готовим пакеты Steam"))
+        unpack(context, session, builder, steamLibraries, "/tmp/guest",
+            SteamPackageProgress(steamLibraries.size, onStage))
+        onStage(SteamProgress("Проверяем загрузчик Steam"))
         val loader = "/tmp/guest/usr/lib/i386-linux-gnu/ld-linux.so.2"
         runFexStep(session, builder, "FEX i386", "/tmp/usr/bin/FEX", loader, "--version")
         libraries.publish(stage)
         val shared = wevPackages + winePackages + graphicsPackages + tlsPackages
         steamLibraries.filterNot { it in shared }.forEach { it.cache(context).delete() }
     }
-    onStage("Подключаем библиотеки Steam")
+    onStage(SteamProgress("Подключаем библиотеки Steam"))
     val steam = File(home, ".local/share/Steam")
     check(steam.canonicalFile == File(home.canonicalFile, ".local/share/Steam")) { "Путь Steam недоступен" }
     if (!File(steam, "ubuntu12_32/steam").isFile) {

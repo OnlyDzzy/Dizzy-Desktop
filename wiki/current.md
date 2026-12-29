@@ -5,11 +5,11 @@
 | Где | Состояние |
 |---|---|
 | GitHub | [v0.1.55](https://github.com/OnlyDzzy/Dizzy-Desktop/releases/tag/v0.1.55), код 57, коммит 3a0fe9f. Проверены latest, подпись и SHA-256 публичной загрузки. |
-| Предварительная сборка | [v0.1.55-steam-arm64.1](https://github.com/OnlyDzzy/Dizzy-Desktop/releases/tag/v0.1.55-steam-arm64.1), код 57, исходники 3f23a56 в codex/firefox-wayland. Установка вручную. Стабильный релиз и main без изменений. |
+| Предварительная сборка | Готовится стабильный APK `v0.1.56`, код 58, с отдельным ARM64-клиентом. |
 | Проверка | Собран и установлен на DizzySteam тестовый APK 57 с ARM64. 72 JVM-теста и тест Rust прошли, сертификат совпал. В итоговом APK CPU показал форму входа к 2 мин 18 с, до неё около минуты чёрного окна. Второй режим на программном Vulkan даёт чёрное окно. Авторизацию не проводили. |
 | Вне задачи | Dandelion.html не отслеживается Git. Не добавлять и не удалять. |
 
-Локальный APK для проверки — `.tooling/release-artifacts/dizzy-desktop-57-steam-arm64.apk`, 230 МиБ. SHA-256 `1659addb5b30d2b1f01f7d3f03e0ce4741ef3f8d31735cfb31f3135a04244ecc`. Внутри Turnip, без Lavapipe. [Публичный APK ARM64](https://github.com/OnlyDzzy/Dizzy-Desktop/releases/download/v0.1.55-steam-arm64.1/dizzy-desktop-57-steam-arm64.apk) скачан без авторизации, SHA-256 совпал. Стабильный APK 57 сохранён отдельно.
+Локальный APK для проверки — `.tooling/release-artifacts/dizzy-desktop-58-steam-arm64.apk`, 230 МиБ. SHA-256 `4dcb4f565a90ec70e351426fdec6a90ae881d51cd7da8949bcc38efcff8827eb`. Код версии 58 нужен, чтобы Android увидел обновление поверх APK 57.
 
 ## Следующее действие
 

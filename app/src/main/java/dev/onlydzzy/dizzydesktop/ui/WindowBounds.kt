@@ -1,5 +1,13 @@
 package dev.onlydzzy.dizzydesktop.ui
 
+internal const val DockHeight = 54
+internal const val DockMargin = 8
+
+internal fun windowAreaHeight(screen: Float, top: Float, maximized: Boolean): Float {
+    val reserved = if (maximized) 0 else DockHeight + 2 * DockMargin
+    return (screen - top - reserved).coerceAtLeast(1f)
+}
+
 // Coordinates and dimensions are in dp relative to the workspace.
 internal data class WindowBounds(val x: Float, val y: Float, val width: Float, val height: Float) {
     fun fit(workspaceWidth: Float, workspaceHeight: Float): WindowBounds {

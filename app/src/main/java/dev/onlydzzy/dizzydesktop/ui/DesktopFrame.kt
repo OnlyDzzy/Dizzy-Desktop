@@ -22,14 +22,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 
 @Composable
-internal fun DesktopFrame(task: DesktopTask, stack: WindowStack, w: Float, h: Float,
+internal fun DesktopFrame(task: DesktopTask, stack: WindowStack, w: Float, screenHeight: Float,
                           active: Boolean, focus: () -> Unit, content: @Composable () -> Unit) {
     val hidden = task.minimized || task.space != stack.space
     val density = LocalDensity.current
     val densityValue = density.density
     val topInset = with(density) { WindowInsets.safeDrawing.getTop(density).toDp().value }
-    val contentHeight = (h - topInset).coerceAtLeast(1f)
-    val frame = task.frame(w, contentHeight).let { it.copy(y = it.y + topInset) }
+    val h = windowAreaHeight(screenHeight, topInset, task.maximized)
+    val frame = task.frame(w, h).let { it.copy(y = it.y + topInset) }
     val currentFocus by rememberUpdatedState(focus)
     val accent = if (active) Color(0xff53f9de) else Color(0xff9d75b6)
     val shape = RoundedCornerShape(12.dp)
@@ -68,7 +68,7 @@ internal fun DesktopFrame(task: DesktopTask, stack: WindowStack, w: Float, h: Fl
                             val delta = change.positionChange()
                             change.consume()
                             val old = task.frame(w,h)
-                            task.bounds = old.copy(x=old.x+delta.x/densityValue,y=old.y+delta.y/densityValue-topInset).fit(w,h)
+                            task.bounds = old.copy(x=old.x+delta.x/densityValue,y=old.y+delta.y/densityValue).fit(w,h)
                         }
                     } while (change.pressed)
                 }

@@ -80,7 +80,16 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 Text(task.session.wevEvent, Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                     color = Color(0xff62f5d4), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
             }
-            if (waylandOpen) {
+            if (desktopArgs == DesktopBackend.steamLinux && error != null) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    Text("Steam не запустился", style = MaterialTheme.typography.titleLarge)
+                    Text(error.orEmpty(), Modifier.padding(vertical = 8.dp))
+                    Button(onClick = {
+                        stack.close(task)
+                        stack.open(initial, desktopArgs)
+                    }) { Text("Повторить запуск") }
+                }
+            } else if (waylandOpen) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = androidx.compose.ui.Alignment.Center) {
                     val defaultError = stringResource(R.string.wayland_failed)
                     WaylandPreviewView(
@@ -99,15 +108,19 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                         onFailure = { message ->
                             val reason = message ?: defaultError
                             android.util.Log.w("DizzyWindow", "$initial: $reason")
-                            android.widget.Toast.makeText(appContext, reason, android.widget.Toast.LENGTH_LONG).show()
-                            stack.close(task)
+                            if (desktopArgs == DesktopBackend.steamLinux) {
+                                error = reason.takeLast(500)
+                            } else {
+                                android.widget.Toast.makeText(appContext, reason, android.widget.Toast.LENGTH_LONG).show()
+                                stack.close(task)
+                            }
                         },
                     )
                     if (!framePresented) {
                         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
                             Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 if (!DesktopBackend.isWine(desktopArgs)) CircularProgressIndicator()
-                                Text(if (desktopArgs == DesktopBackend.orbitArgs) "Star Catch · Wine + DXVK и программный Vulkan. Первая загрузка до 200 МБ, подготовка займёт несколько минут." else if (desktopArgs?.lastOrNull()?.startsWith("/home/dizzy/Games/") == true) "Запуск Wine и FEX · первый запуск требует интернета, Steam скачает клиент. Устанавливайте игры на диск G:" else if (DesktopBackend.isWine(desktopArgs)) "Запуск Wine и FEX… При первой подготовке потребуется около 125 МБ трафика и несколько минут. Диск C и настройки сохраняются." else if (desktopArgs == DesktopBackend.wevArgs) "Подготовка wev и FEX… При первом запуске потребуется интернет (10,2 МБ)." else if (desktopArgs != null) "Запуск $initial…" else if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
+                                Text(if (desktopArgs == DesktopBackend.steamLinux) task.session.steamStage else if (desktopArgs == DesktopBackend.orbitArgs) "Star Catch · Wine + DXVK и программный Vulkan. Первая загрузка до 200 МБ, подготовка займёт несколько минут." else if (desktopArgs?.lastOrNull()?.startsWith("/home/dizzy/Games/") == true) "Запуск Wine и FEX · первый запуск требует интернета, Steam скачает клиент. Устанавливайте игры на диск G:" else if (DesktopBackend.isWine(desktopArgs)) "Запуск Wine и FEX… При первой подготовке потребуется около 125 МБ трафика и несколько минут. Диск C и настройки сохраняются." else if (desktopArgs == DesktopBackend.wevArgs) "Подготовка wev и FEX… При первом запуске потребуется интернет (10,2 МБ)." else if (desktopArgs != null) "Запуск $initial…" else if (firefox) "Запуск Firefox ESR…" else "Запуск Links…", Modifier.padding(12.dp))
                             }
                         }
                     }

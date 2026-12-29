@@ -204,9 +204,22 @@ class DebianRuntimeManager(private val context: Context) {
 
     private fun ensureBackportsSource() {
         val directory = File(rootfs, "etc/apt/sources.list.d").apply { mkdirs() }
+        val debian = File(directory, "debian.sources")
+        if (debian.isFile && debian.canonicalFile == File(rootfs.canonicalFile, "etc/apt/sources.list.d/debian.sources")) {
+            val current = debian.readText()
+            val secure = current.replace("http://deb.debian.org/", "https://deb.debian.org/")
+                .replace("http://security.debian.org/", "https://security.debian.org/")
+            if (secure != current) {
+                val temp = File.createTempFile(".sources-", ".tmp", directory)
+                try {
+                    temp.writeText(secure)
+                    check(temp.renameTo(debian)) { "Не удалось обновить источники Debian" }
+                } finally { temp.delete() }
+            }
+        }
         val source = File(directory, "dizzy-backports.sources")
         val contents = """Types: deb
-URIs: http://deb.debian.org/debian
+URIs: https://deb.debian.org/debian
 Suites: trixie-backports
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
@@ -217,12 +230,12 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     private fun indexes() = File(rootfs, "var/lib/apt/lists").listFiles().orEmpty()
         .filter { it.isFile && it.name.endsWith("_binary-arm64_Packages") }
 
-    private fun apt(args: List<String>, online: Boolean = true) = packageCommand(listOf(
+    private fun apt(args: List<String>, online: Boolean = true, bootstrapSteam: Boolean = false) = packageCommand(listOf(
         "/usr/bin/apt-get","-o","APT::Sandbox::User=root","-o","Acquire::GzipIndexes=false",
         "-o","Acquire::Languages=none","-o","Acquire::EnableSrvRecords=false",
-        "-o","Acquire::ForceIPv4=true",
+        "-o","Acquire::ForceIPv4=true", "-o","Acquire::https::No-Cache=true", "-o","Acquire::https::CaInfo=/tmp/ca-certificates.crt",
         "-o","APT::Update::Error-Mode=any","-o","Acquire::Retries=1",
-        "-o","Acquire::http::Timeout=30") + args, online)
+        "-o","Acquire::http::Timeout=30") + args, online, bootstrapSteam)
 
     private fun inspectPackages(): PackageHealth {
         check(installed()) { "Debian не установлен" }
@@ -245,7 +258,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         }
     }
 
-    private fun packageCommand(command: List<String>, online: Boolean): String {
+    private fun packageCommand(command: List<String>, online: Boolean, bootstrapSteam: Boolean = false): String {
         val temp = File(context.cacheDir,"apt-tmp").apply { mkdirs() }
         val hosts = File(temp,"hosts")
         if (online) {
@@ -257,7 +270,10 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             hosts.writeText("127.0.0.1 localhost\n" + lines.joinToString("\n") + "\n")
         }
         val mounts = mutableListOf("--link2symlink","-b", "${temp.absolutePath}:/tmp")
-        if (online) mounts.addAll(listOf("-b","${hosts.absolutePath}:/etc/hosts"))
+        if (online) {
+            mounts.addAll(listOf("-b","${hosts.absolutePath}:/etc/hosts"))
+            bindNetwork(temp, mounts)
+        }
         val log = File.createTempFile("apt-", ".log",context.cacheDir)
         try {
             val process = commandBuilder(listOf("/usr/bin/env","LC_ALL=C","DEBIAN_FRONTEND=noninteractive") + command, mounts, "libfoxproot.so")
@@ -267,6 +283,13 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                 error("Истекло время операции с пакетами Debian")
             }
             val result = log.readText()
+            // APT still validates signatures and expiry. During initial Steam setup,
+            // use only indexes accepted by APT if auxiliary mirrors are stale.
+            if (bootstrapSteam && process.exitValue() != 0 && staleSteamMirrorsOnly(result) &&
+                indexes().any { it.name.endsWith("_dists_trixie_main_binary-arm64_Packages") }) {
+                android.util.Log.w("DizzySteam", "Дополнительные индексы Debian устарели, используется основной")
+                return result
+            }
             check(process.exitValue() == 0) {
                 result.lines().filter { it.startsWith("E:") || it.contains("error",true) }
                     .takeLast(3).joinToString(" ").ifBlank { result.trim().takeLast(450) }.take(600)
@@ -321,12 +344,12 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         }
     }
 
-    suspend fun installPackage(name: String, progress: (suspend (String) -> Unit)? = null) = withContext(Dispatchers.IO) {
+    suspend fun installPackage(name: String, bootstrapSteam: Boolean = false, progress: (suspend (String) -> Unit)? = null) = withContext(Dispatchers.IO) {
         aptLock.withLock {
             ensureBackportsSource()
             if (indexes().isEmpty()) {
                 progress?.invoke("Обновление списка пакетов…")
-                apt(listOf("update"))
+                apt(listOf("update"), bootstrapSteam = bootstrapSteam)
             }
             progress?.invoke("Проверка зависимостей $name…")
             val options = installOptions(name)
@@ -415,7 +438,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 
     internal fun gameCommand(parts: List<String>, name: String) = protonCommand(userHome, parts, name)
 
-    suspend fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576): Process {
+    suspend fun launchDesktop(directory: File, args: List<String>, width: Int = 1024, height: Int = 576, onStage: (String) -> Unit = {}): Process {
         val wine = DesktopBackend.isWine(args)
         var wow = false
         if (wine && args != DesktopBackend.wineArgs && args != DesktopBackend.orbitArgs) {
@@ -489,6 +512,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             if (steam || proton) {
                 bindNetwork(directory, mounts)
                 env += "SSL_CERT_FILE=/tmp/ca-certificates.crt"
+                if (steam) onStage("Проверяем и распаковываем библиотеки Steam")
                 prepareLinuxSteam(context, directory, userHome, builder, proton)
                 val passwd = File(directory, "passwd")
                 passwd.writeText(File(rootfs, "etc/passwd").readLines().filterNot { it.split(":").getOrNull(2) == "1000" }.joinToString("\n") + "\ndizzy:x:1000:1000:Dizzy:/home/dizzy:/bin/sh\n")
@@ -545,8 +569,9 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         val shm = File(directory, "shm").apply { mkdir() }
         if (x11) {
             if (steam || proton) {
+                if (steam) onStage("Подготавливаем графические компоненты Debian")
                 val installed = DebianIndex.installed(rootfs)
-                if ("xkb-data" !in installed) installPackage("xkb-data")
+                if ("xkb-data" !in installed) installPackage("xkb-data", bootstrapSteam = steam)
                 if (steam && "xz-utils" !in installed) installPackage("xz-utils")
                 if (steam && "lsof" !in installed) installPackage("lsof")
                 if ("x11-xkb-utils" !in installed) installPackage("x11-xkb-utils")
@@ -862,4 +887,13 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     private fun skip(input: java.io.InputStream, count: Long) { var left = count; while (left > 0) { val n = input.skip(left); if (n <= 0) error("Archive padding incomplete"); left -= n } }
     private fun text(b: ByteArray, o: Int, n: Int) = b.copyOfRange(o, o + n).takeWhile { it != 0.toByte() }.toByteArray().toString(Charsets.UTF_8)
     private fun number(b: ByteArray, o: Int, n: Int): Long { val s = text(b, o, n).trim().trimStart('0'); return if (s.isEmpty()) 0 else s.toLong(8) }
+}
+
+
+internal fun staleSteamMirrorsOnly(output: String): Boolean {
+    val errors = output.lineSequence().filter { it.startsWith("E:") }.toList()
+    return errors.isNotEmpty() && errors.all { line ->
+        line.startsWith("E: Release file for https://deb.debian.org/") &&
+            listOf("trixie-updates", "trixie-security").any { "/dists/$it/InRelease is expired" in line }
+    }
 }

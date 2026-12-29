@@ -168,7 +168,7 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                                 stack.current.map { it.name }, stack.space, overview, collapsed,
                                 manage = { menu = false; overview = !overview },
                                 restore = { stack.active?.maximized = false },
-                                modifier = Modifier.align(Alignment.BottomCenter).then(floating).padding(bottom = 8.dp),
+                                modifier = Modifier.align(Alignment.BottomCenter).then(floating).padding(bottom = DockMargin.dp),
                                 close = { name -> stack.current.find { it.name == name }?.let(stack::close) },
                                 launch = { name ->
                                     overview = false

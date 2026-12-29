@@ -125,14 +125,14 @@ internal fun NeonDock(active: String, running: List<String>, space: Int, overvie
     val names = listOf("Terminal","Files","Firefox ESR","Debian","Устройство","Steam","Команды")
     val labels = listOf("Терминал","Файлы","Firefox ESR","Debian","Настройки системы","Steam","Команды")
     Row(modifier.glass(16).horizontalScroll(rememberScrollState()).padding(horizontal=14.dp)) {
-        Box(Modifier.size(48.dp,54.dp).semantics { contentDescription = "Рабочие столы" }
+        Box(Modifier.size(48.dp,DockHeight.dp).semantics { contentDescription = "Рабочие столы" }
             .clickable(onClick = manage), contentAlignment = Alignment.Center) {
             val tint = if (overview) pink else ice
             Text(space.toString(), Modifier.border(1.5.dp,tint,RoundedCornerShape(6.dp))
                 .padding(horizontal=10.dp, vertical=2.dp), color=tint,fontSize=16.sp)
         }
         names.forEachIndexed { i,name ->
-            Box(Modifier.size(58.dp,54.dp).semantics { contentDescription=labels[i] }
+            Box(Modifier.size(58.dp,DockHeight.dp).semantics { contentDescription=labels[i] }
                 .clickable { launch(name) },contentAlignment=Alignment.Center) {
                 Box(if(i==0) Modifier.border(1.6.dp,ice,RoundedCornerShape(6.dp)).padding(horizontal=4.dp) else Modifier) {
                     Glyph(listOf(0,1,2,3,4,11,5)[i],listOf(Color.White,pink,pink,lilac,ice,Color(0xff70cfff),lilac)[i],if(i==6) 25.dp else 29.dp)
@@ -143,7 +143,7 @@ internal fun NeonDock(active: String, running: List<String>, space: Int, overvie
         }
         running.filterNot { it in names }.forEach { name ->
             var menu by remember(name) { mutableStateOf(false) }
-            Box(Modifier.height(54.dp).widthIn(max=150.dp)
+            Box(Modifier.height(DockHeight.dp).widthIn(max=150.dp)
                 .combinedClickable(onClick = { launch(name) }, onLongClick = { menu = true })
                 .pointerInput(name) {
                     awaitPointerEventScope {

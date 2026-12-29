@@ -44,14 +44,29 @@ if [ "${2:-}" = "$HOME/.local/share/Steam/ubuntu12_32/steam" ]; then
     cd "$HOME/.local/share/Steam"
     export GALLIUM_DRIVER=softpipe __GLX_VENDOR_LIBRARY_NAME=mesa
 
+    # On a fresh install the only executable is the i386 updater.
+    # Restart PRoot so it can bind files created by the updater.
+    if [ ! -s steamrt64/steam ] || [ ! -s steamrt64/steamwebhelper ]; then
+        echo download > /tmp/steam-stage
+        rc=0
+        "$@" >/tmp/app.log 2>&1 || rc=$?
+        if [ ! -s steamrt64/steam ] || [ ! -s steamrt64/steamwebhelper ]; then
+            echo "Установщик Steam завершился ($rc). Не удалось загрузить клиент."
+            tail -8 /tmp/app.log
+            exit 1
+        fi
+        touch /tmp/steam-installed
+        exit 0
+    fi
+    echo unpack > /tmp/steam-stage
     runtime=ubuntu12_32/steam-runtime
+    lib="$PWD/$runtime"
     if [ -f "$runtime.tar.xz" ] && ! cmp -s "$runtime.tar.xz.checksum" "$runtime/.dizzy-tools"; then
         mkdir -p "$runtime"
         tar -b 256 -xJf "$runtime.tar.xz" -C ubuntu12_32 --no-same-owner --wildcards 'steam-runtime/usr/lib/i386-linux-gnu/*' 'steam-runtime/lib/i386-linux-gnu/*' 'steam-runtime/usr/lib/x86_64-linux-gnu/*' 'steam-runtime/lib/x86_64-linux-gnu/*' 'steam-runtime/usr/libexec/*'
         cp "$runtime.tar.xz.checksum" "$runtime/.dizzy-tools"
     fi
     if [ -d "$runtime/usr/lib/i386-linux-gnu" ]; then
-        lib="$PWD/$runtime"
         export PATH="/tmp:$PATH"
         if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
             export DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/steam-bus
@@ -84,16 +99,15 @@ export LD_LIBRARY_PATH="${1%/*}:$LD_LIBRARY_PATH"
 exec /tmp/usr/bin/FEX "$@" --disable-gpu --disable-dev-shm-usage --in-process-gpu
 EOF
         chmod 700 /tmp/steam-runtime-launcher-service /tmp/_v2-entry-point
-        export LD_LIBRARY_PATH="/usr/lib/i386-linux-gnu:$PWD/ubuntu12_32:$lib/lib/i386-linux-gnu:$lib/usr/lib/i386-linux-gnu"
+    else
+        echo "Не найдены библиотеки Steam Runtime"
+        exit 1
     fi
-fi
-if [ "${2:-}" = "$HOME/.local/share/Steam/ubuntu12_32/steam" ]; then
-    if [ -f "$PWD/steamrt64/steam" ]; then
-        set -- /tmp/usr/bin/FEX "$PWD/steamrt64/steam"
-        export STEAM_RUNTIME=/ STEAM_STEAMRT_RECURSION_GUARD=1
-        export LD_LIBRARY_PATH="$PWD/steamrt64:/usr/lib/x86_64-linux-gnu:$PWD/ubuntu12_64:$lib/lib/x86_64-linux-gnu:$lib/usr/lib/x86_64-linux-gnu"
-        export FEX_ENV=LD_PRELOAD=/tmp/steam-threads.so
-    fi
+    echo client > /tmp/steam-stage
+    set -- /tmp/usr/bin/FEX "$PWD/steamrt64/steam"
+    export STEAM_RUNTIME=/ STEAM_STEAMRT_RECURSION_GUARD=1
+    export LD_LIBRARY_PATH="$PWD/steamrt64:/usr/lib/x86_64-linux-gnu:$PWD/ubuntu12_64:$lib/lib/x86_64-linux-gnu:$lib/usr/lib/x86_64-linux-gnu"
+    export FEX_ENV=LD_PRELOAD=/tmp/steam-threads.so
     "$@" >/tmp/app.log 2>&1 &
     client=$!
     while kill -0 "$client" 2>/dev/null; do

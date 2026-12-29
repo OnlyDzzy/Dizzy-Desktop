@@ -13,6 +13,31 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.Channel
 
+internal fun steamDownloadLabel(tail: String): String {
+    val progress = Regex("""Downloading update \((\d+) of (\d+) KB\)""").findAll(tail).lastOrNull()
+    val done = progress?.groupValues?.get(1)?.toLongOrNull()
+    val total = progress?.groupValues?.get(2)?.toLongOrNull()
+    return when {
+        "Extracting package" in tail || "Installing update" in tail -> "Устанавливаем обновление Steam"
+        done != null && total != null && total > 0 && done in 0..total ->
+            "Steam · ${done / 1024} из ${(total - 1) / 1024 + 1} МиБ"
+        else -> "Загружаем Steam с серверов Valve"
+    }
+}
+
+private fun steamLogTail(directory: File): String {
+    val log = File(directory, "app.log")
+    if (!log.isFile) return ""
+    return java.io.RandomAccessFile(log, "r").use {
+        it.seek((it.length() - 4096).coerceAtLeast(0))
+        val bytes = ByteArray(4096)
+        bytes.decodeToString(endIndex = it.read(bytes).coerceAtLeast(0))
+    }
+}
+
+private class SteamInstalled : Exception()
+private class SteamHelperFailed : IllegalStateException("Steam Linux · не удалось запустить steamwebhelper")
+
 internal data class BrowserInput(val kind: Int, val x: Float = 0f, val y: Float = 0f, val paste: String? = null)
 
 internal object WaylandPreview {
@@ -44,11 +69,13 @@ internal object WaylandPreview {
         onCopy: suspend (String) -> Unit,
         onWindowAction: suspend (Int) -> Unit,
         onWev: suspend (String) -> Unit,
+        onStage: (String) -> Unit,
         onPresented: suspend () -> Unit,
     ) =
         withContext(Dispatchers.IO) {
             nativeLibrary.value
             val wine = DesktopBackend.isWine(desktopArgs)
+            val steam = desktopArgs == DesktopBackend.steamLinux
             val browser = firefox && desktopArgs == null
             suspend fun runSession(allowGpu: Boolean) {
                 val directory = sessionDirectory(cacheDir)
@@ -62,7 +89,7 @@ internal object WaylandPreview {
                         if (!wine && (firefox || desktopArgs != null) && !DesktopBackend.shellControls(desktopArgs)) audio = manager.startAudio(directory)
                         val size = viewport.get()
                         val running = if (desktopArgs != null) manager.launchDesktop(directory, desktopArgs,
-                            size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576)
+                            size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576, onStage)
                         else if (firefox) manager.launchFirefox(directory, profileId, allowGpu) else manager.launchWaylandClient(directory)
                         client = running
                         val wevError = AtomicReference("")
@@ -95,7 +122,7 @@ internal object WaylandPreview {
                             if (event == 5) onCopy(takeText(handle).orEmpty()) else if (event > 1) {
                                 // wineboot destroys its progress dialog before the application maps.
                                 // Follow the Wine process for termination, not individual surfaces.
-                                if (event != 4 || !wine) onWindowAction(event)
+                                if (event != 4 || (!wine && !steam)) onWindowAction(event)
                             }
                             return event == 1
                         }
@@ -107,9 +134,30 @@ internal object WaylandPreview {
                             }
                         }
                         syncWindow()
+                        val steamStart = android.os.SystemClock.elapsedRealtime()
+                        var steamReady = false
+                        var browserStartedAt: Long? = null
                         var nextReport = 0L
                         var lastSize = 0L
                         suspend fun checkClient() {
+                            if (steam && !steamReady && android.os.SystemClock.elapsedRealtime() >= nextReport) {
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                nextReport = now + 1000
+                                val stage = File(directory, "steam-stage").takeIf { it.isFile }?.readText()?.trim()
+                                val label = when (stage) {
+                                    "download" -> steamDownloadLabel(steamLogTail(directory))
+                                    "unpack" -> "Распаковываем Steam Runtime"
+                                    "client" -> "Проверяем файлы Steam"
+                                    "browser" -> "Открываем интерфейс Steam"
+                                    else -> "Запускаем XWayland"
+                                }
+                                onStage("$label · ${(now - steamStart) / 1000} с")
+                                // The helper can abort several times immediately after installation.
+                                if (stage == "browser") {
+                                    val started = browserStartedAt ?: now.also { browserStartedAt = it }
+                                    steamReady = now - started >= 10_000
+                                }
+                            }
                             if (desktopArgs == DesktopBackend.orbitArgs && android.os.SystemClock.elapsedRealtime() >= nextReport) {
                                 nextReport = android.os.SystemClock.elapsedRealtime() + 3000
                                 val log = File(directory, "star_d3d9.log")
@@ -119,9 +167,14 @@ internal object WaylandPreview {
                                 }
                             }
                             syncWindow()
-                            if (wine && !running.isAlive && running.exitValue() == 0) {
+                            if (steam && !running.isAlive) {
+                                if (File(directory, "steam-installed").isFile) throw SteamInstalled()
+                                val failures = File(directory, "webhelper-failures")
+                                if (failures.isFile && failures.readLines().size >= 3) throw SteamHelperFailed()
+                            }
+                            if ((wine || (steam && steamReady)) && !running.isAlive && running.exitValue() == 0) {
                                 onWindowAction(4)
-                                throw kotlinx.coroutines.CancellationException("Wine closed")
+                                throw kotlinx.coroutines.CancellationException("Client closed")
                             }
                             check(running.isAlive) {
                                 val logFile = File(directory, "client.log")
@@ -133,14 +186,16 @@ internal object WaylandPreview {
                             }
                         }
                         val deadline = when {
-                            wine || DesktopBackend.isProton(desktopArgs) || desktopArgs == DesktopBackend.steamLinux -> 420_000L
+                            steam -> 1_200_000L
+                            wine || DesktopBackend.isProton(desktopArgs) -> 420_000L
                             desktopArgs == DesktopBackend.wevArgs -> 30_000L
                             browser && manager.startingGpu(profileId) -> 90_000L
                             firefox -> 180_000L
                             else -> 8_000L
                         }
                         check(withTimeoutOrNull(deadline) {
-                            while (!pump(-1, -1f, -1f)) {
+                            // XWayland maps a black root window before the updater even starts.
+                            while (!pump(-1, -1f, -1f) || (steam && !steamReady)) {
                                 checkClient()
                                 currentCoroutineContext().ensureActive()
                             }
@@ -190,7 +245,21 @@ internal object WaylandPreview {
             }
             try {
                 if (wine) check(wineLock.tryLock()) { "Сначала закройте другое приложение Wine" }
-                try { runSession(true) } finally { if (wine) wineLock.unlock() }
+                try {
+                    try {
+                        runSession(true)
+                    } catch (_: SteamInstalled) {
+                        currentCoroutineContext().ensureActive()
+                        onStage("Обновление установлено · запускаем Steam")
+                        runSession(true)
+                    }
+                } catch (_: SteamHelperFailed) {
+                    onStage("Перезапускаем интерфейс Steam")
+                    kotlinx.coroutines.delay(3000)
+                    runSession(true)
+                } finally {
+                    if (wine) wineLock.unlock()
+                }
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (!browser || !manager.startingGpu(profileId)) throw e

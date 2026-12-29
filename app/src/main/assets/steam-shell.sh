@@ -3,6 +3,7 @@ prefix="exec '/home/dizzy/.local/share/Steam/steamrt64/steamwebhelper.sh'"
 if [ "$#" = 2 ] && [ "$1" = -c ]; then
     case "$2" in
         "$prefix "*)
+            echo browser > /tmp/steam-stage
             unset LD_PRELOAD
             export STEAM_RUNTIME=1
             unset STEAM_STEAMRT_RECURSION_GUARD

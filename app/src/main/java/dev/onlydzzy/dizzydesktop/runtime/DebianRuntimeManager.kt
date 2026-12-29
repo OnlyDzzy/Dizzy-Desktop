@@ -494,6 +494,25 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                 passwd.writeText(File(rootfs, "etc/passwd").readLines().filterNot { it.split(":").getOrNull(2) == "1000" }.joinToString("\n") + "\ndizzy:x:1000:1000:Dizzy:/home/dizzy:/bin/sh\n")
                 mounts += listOf("-b", "$passwd:/etc/passwd")
                 if (steam) {
+                    val hosts = File(directory, "hosts")
+                    hosts.writeText("127.0.0.1 localhost localhost.localdomain\n")
+                    mounts += listOf("-b", "$hosts:/etc/hosts")
+                    // Android blocks /proc/net/tcp. Only expose live loopback sockets from this session.
+                    check(File(directory, "loopback").mkdir())
+                    fun steamTool(name: String) = File(directory, name).apply {
+                        context.assets.open("$name.sh").use { src -> outputStream().use { src.copyTo(it) } }
+                        check(setExecutable(true, true))
+                    }
+                    val lookup = steamTool("steam-lsof")
+                    val shell = steamTool("steam-shell")
+                    mounts += listOf("-b", "${File(rootfs, "usr/bin/lsof")}:/usr/bin/dizzy-lsof", "-b", "$lookup:/usr/bin/lsof")
+                    // Keep the real dash available for normal commands.
+                    mounts += listOf("-b", "$shell:/usr/bin/sh!", "-b", "$shell:/bin/sh!")
+                    val report = File(directory, "crash_reporter.cfg").apply { writeText("[Config]\nProductName=SteamWebHelper\nProductVersion=1.0\n") }
+                    mounts += listOf("-b", "$report:/home/dizzy/.local/share/Steam/steamrt64/crash_reporter.cfg", "-b", "$report:/root/.local/share/Steam/steamrt64/crash_reporter.cfg")
+                    val pci = File(directory, "pci-devices").apply { createNewFile() }
+                    mounts += listOf("-b", "$pci:/proc/bus/pci/devices")
+                    context.assets.open("steam-threads.so").use { src -> File(directory, "steam-threads.so").outputStream().use { src.copyTo(it) } }
                     context.assets.open("steam-ipc.so").use { src -> File(directory, "steam-ipc.so").outputStream().use { src.copyTo(it) } }
                     env += "FEX_ENV=LD_PRELOAD=/tmp/steam-ipc.so"
                     val config = File(userHome, ".steam").apply { mkdirs() }
@@ -529,6 +548,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                 val installed = DebianIndex.installed(rootfs)
                 if ("xkb-data" !in installed) installPackage("xkb-data")
                 if (steam && "xz-utils" !in installed) installPackage("xz-utils")
+                if (steam && "lsof" !in installed) installPackage("lsof")
                 if ("x11-xkb-utils" !in installed) installPackage("x11-xkb-utils")
                 if (!DesktopBackend.support.take(4).all { it in installed }) {
                     if ("xwayland" in installed) aptLock.withLock { apt(installOptions("xwayland")) }

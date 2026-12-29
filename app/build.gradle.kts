@@ -226,6 +226,22 @@ val buildSteamIpc by tasks.registering(Exec::class) {
 }
 tasks.named("preBuild") { dependsOn(buildSteamIpc) }
 
+val buildSteamThreads by tasks.registering(Exec::class) {
+    val source = rootProject.file("native/gaming/steam-threads.c")
+    val output = waylandAssets.get().file("steam-threads.so").asFile
+    val linker = providers.environmentVariable("DIZZY_ANDROID_LINKER")
+    val ipc = rootProject.file("native/gaming/steam-ipc.c")
+    inputs.files(source, ipc)
+    inputs.property("linker", linker)
+    outputs.file(output)
+    doFirst {
+        output.parentFile.mkdirs()
+        commandLine(File(linker.get()).resolveSibling("clang"), "--target=x86_64-linux-gnu",
+            "-nostdlib", "-shared", "-fPIC", "-O2", "-fuse-ld=lld", source, ipc, "-o", output)
+    }
+}
+tasks.named("preBuild") { dependsOn(buildSteamThreads) }
+
 val buildStar by tasks.registering(Exec::class) {
     val script = rootProject.file("native/gaming/build-star.sh")
     val output = waylandAssets.get().file("star.exe").asFile

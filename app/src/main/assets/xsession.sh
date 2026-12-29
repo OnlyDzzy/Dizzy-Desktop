@@ -63,11 +63,12 @@ if [ "${2:-}" = "$HOME/.local/share/Steam/ubuntu12_32/steam" ]; then
         export STEAM_RUNTIME_STEAMRT=/tmp
         cat > /tmp/steam-runtime-launcher-service <<'EOF'
 #!/bin/sh
-exec /tmp/usr/bin/FEX "$HOME/.local/share/Steam/ubuntu12_32/steam-runtime/usr/libexec/steam-runtime-tools-0/i386-linux-gnu-srt-launcher-service" "$@"
+exec /tmp/usr/bin/FEX "$HOME/.local/share/Steam/ubuntu12_32/steam-runtime/usr/libexec/steam-runtime-tools-0/x86_64-linux-gnu-srt-launcher-service" "$@"
 EOF
         cat > /tmp/_v2-entry-point <<'EOF'
 #!/bin/sh
 unset FEX_ENV LD_PRELOAD
+export FEX_ENV=LD_PRELOAD=/tmp/steam-threads.so
 while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
 [ "$#" -gt 1 ] || exit 2
 shift
@@ -80,22 +81,24 @@ case "$1" in
     *) exit 2 ;;
 esac
 export LD_LIBRARY_PATH="${1%/*}:$LD_LIBRARY_PATH"
-/tmp/usr/bin/FEX "$@" --disable-gpu || {
-    rc=$?
-    if [ "$rc" = 139 ]; then echo 139 >> /tmp/webhelper-failures; fi
-    exit "$rc"
-}
+exec /tmp/usr/bin/FEX "$@" --disable-gpu --disable-dev-shm-usage --in-process-gpu
 EOF
         chmod 700 /tmp/steam-runtime-launcher-service /tmp/_v2-entry-point
         export LD_LIBRARY_PATH="/usr/lib/i386-linux-gnu:$PWD/ubuntu12_32:$lib/lib/i386-linux-gnu:$lib/usr/lib/i386-linux-gnu"
     fi
 fi
 if [ "${2:-}" = "$HOME/.local/share/Steam/ubuntu12_32/steam" ]; then
+    if [ -f "$PWD/steamrt64/steam" ]; then
+        set -- /tmp/usr/bin/FEX "$PWD/steamrt64/steam"
+        export STEAM_RUNTIME=/ STEAM_STEAMRT_RECURSION_GUARD=1
+        export LD_LIBRARY_PATH="$PWD/steamrt64:/usr/lib/x86_64-linux-gnu:$PWD/ubuntu12_64:$lib/lib/x86_64-linux-gnu:$lib/usr/lib/x86_64-linux-gnu"
+        export FEX_ENV=LD_PRELOAD=/tmp/steam-threads.so
+    fi
     "$@" >/tmp/app.log 2>&1 &
     client=$!
     while kill -0 "$client" 2>/dev/null; do
         if [ -f /tmp/webhelper-failures ] && [ "$(wc -l < /tmp/webhelper-failures)" -ge 3 ]; then
-            echo "Steam Linux · steamwebhelper завершился с кодом 139 трижды. Вход пока недоступен."
+            echo "Steam Linux · steamwebhelper аварийно завершился трижды. Вход пока недоступен."
             kill "$client" 2>/dev/null || true
             exit 1
         fi

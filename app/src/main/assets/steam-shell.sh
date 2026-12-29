@@ -1,0 +1,21 @@
+#!/bin/dash
+prefix="exec '/home/dizzy/.local/share/Steam/steamrt64/steamwebhelper.sh'"
+if [ "$#" = 2 ] && [ "$1" = -c ]; then
+    case "$2" in
+        "$prefix "*)
+            unset LD_PRELOAD
+            export STEAM_RUNTIME=1
+            unset STEAM_STEAMRT_RECURSION_GUARD
+            base=/home/dizzy/.local/share/Steam
+            cd "$base/steamrt64" || exit 1
+            lib="$base/ubuntu12_32/steam-runtime"
+            export LD_LIBRARY_PATH="$base/steamrt64:/usr/lib/x86_64-linux-gnu:$base/ubuntu12_64:$lib/lib/x86_64-linux-gnu:$lib/usr/lib/x86_64-linux-gnu"
+            export FEX_ENV=LD_PRELOAD=/tmp/steam-threads.so
+            /bin/dash -c "exec /tmp/usr/bin/FEX /home/dizzy/.local/share/Steam/steamrt64/steamwebhelper${2#"$prefix"} --disable-gpu --disable-dev-shm-usage --in-process-gpu --no-proxy-server --disable-background-timer-throttling --disable-renderer-backgrounding" 2>&1
+            rc=$?
+            case "$rc" in 133|139|134) echo "$rc" >> /tmp/webhelper-failures;; esac
+            exit "$rc"
+            ;;
+    esac
+fi
+exec /bin/dash "$@"

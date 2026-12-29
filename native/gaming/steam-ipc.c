@@ -2,7 +2,7 @@
 // Steam's i386 bootstrap uses semget(key, 1, ...). Serialize changes with
 // flock on independent file descriptions so a fork does not share locks.
 extern int open(const char *,int,...),close(int),flock(int,int),unlink(const char *);
-extern int snprintf(char *,unsigned,const char *,...),usleep(unsigned),getpid(void);
+extern int snprintf(char *,__SIZE_TYPE__,const char *,...),usleep(unsigned),getpid(void);
 extern int pread(int,void *,unsigned,long),pwrite(int,const void *,unsigned,long);
 extern int *__errno_location(void);
 #define fail(e) (*__errno_location()=(e),-1)

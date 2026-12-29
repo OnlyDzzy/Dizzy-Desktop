@@ -406,6 +406,17 @@ private val protonPython = listOf(
 ) + wevPackages.filter { it.name == "libffi8" }
 
 private val steamLibraries = listOf(
+    Package("web-libsensors5", "https://deb.debian.org/debian/pool/main/l/lm-sensors/libsensors5_3.6.2-2_amd64.deb", 37492L, "f0a994a6d7cfa695dea5343d0d1ba7eed796c0ad920c7282998b95f60049c4f6"),
+    Package("web-libxxf86vm1", "https://deb.debian.org/debian/pool/main/libx/libxxf86vm/libxxf86vm1_1.1.4-1+b4_amd64.deb", 19320L, "f9f8487e536293e7ecf91fe7feb14e97e02a3aa652e207c661442dce775d3b14"),
+    Package("web-libxcb-glx0", "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-glx0_1.17.0-2+b1_amd64.deb", 122380L, "cc59a3fa1c4ce376c3a32798179950810bd7b9be9a35bc76de1f5b5e7cc3925e"),
+    Package("web-libxml2", "https://deb.debian.org/debian/pool/main/libx/libxml2/libxml2_2.12.7+dfsg+really2.9.14-2.1+deb13u3_amd64.deb", 699724L, "e0c6b63ce4602a036a526f60fe5e6c1586710688058d98fc1001b9b3147b7efd"),
+    Package("web-libatomic1", "https://deb.debian.org/debian/pool/main/g/gcc-14/libatomic1_14.2.0-19_amd64.deb", 9308L, "212b399aae2f7299203d261a57e49372e09565a9a5ea971905f94a3960366c05"),
+    Package("web-libgl1-mesa-dri", "https://deb.debian.org/debian/pool/main/m/mesa/libgl1-mesa-dri_25.0.7-2+deb13u1_amd64.deb", 46240L, "722fad9944bdfd29eb6421576331a2697f83bc4b3551d693edb7aefdde6bb198"),
+    Package("web-mesa-libgallium", "https://deb.debian.org/debian/pool/main/m/mesa/mesa-libgallium_25.0.7-2+deb13u1_amd64.deb", 9630224L, "3e610f29321cdcc61337c86e6b4031ff60f0c9915fe19e6a862ac06480620ff4"),
+    Package("web-libglx-mesa0", "https://deb.debian.org/debian/pool/main/m/mesa/libglx-mesa0_25.0.7-2+deb13u1_amd64.deb", 143408L, "2e6ab57de9931e890621d3ade04213b06e7142a4ae8a72a1756c44d0271aaeb7"),
+    Package("web-libva-drm2", "https://deb.debian.org/debian/pool/main/libv/libva/libva-drm2_2.22.0-3_amd64.deb", 18324L, "5dce5007ddc0ce87a61db4d71476ce1a5a135737b5185ce2e8b7067342fcafc6"),
+    Package("web-libva-x11-2", "https://deb.debian.org/debian/pool/main/libv/libva/libva-x11-2_2.22.0-3_amd64.deb", 23136L, "97baabc9ae8dfbe718ca80543dc7337d330dd17e2a59138bf42a66a35d59309b"),
+    Package("web-libva2", "https://deb.debian.org/debian/pool/main/libv/libva/libva2_2.22.0-3_amd64.deb", 79372L, "b76bdd330de47a826698aaed10f53435b703e9a7d4415dd68269c97709f46a9b"),
     Package("web-libp11-kit0", "https://deb.debian.org/debian/pool/main/p/p11-kit/libp11-kit0_0.25.5-3_amd64.deb", 425240L, "784bf2063e166c8bc851a32623b74ebd85c499043a9d57c5bbd64fa63447f45a"),
     Package("web-libssl3t64", "https://deb.debian.org/debian/pool/main/o/openssl/libssl3t64_3.5.9-1~deb13u1_amd64.deb", 2464736L, "ffefb9af363e0e4592251b2533eb06453c8e470f7772e40263c4b2129251a6d5"),
     Package("web-libnettle8t64", "https://deb.debian.org/debian/pool/main/n/nettle/libnettle8t64_3.10.1-1_amd64.deb", 305436L, "1b03d4a9cd9c8143ba50fe6396f36937e901a317d492d179f4596862c1731cfe"),
@@ -487,15 +498,10 @@ private val steamLibraries = listOf(
     Package("web-libxkbcommon0", "https://deb.debian.org/debian/pool/main/libx/libxkbcommon/libxkbcommon0_1.7.0-2_amd64.deb", 112700L, "f75ee544f55acc6a271debfab3ea4ae0458afc89d81cfe1a71137e07d4895b86"),
     Package("web-libmount1", "https://deb.debian.org/debian/pool/main/u/util-linux/libmount1_2.41.5-0+deb13u1_amd64.deb", 210408L, "6d00f45f2e80e078e906e3eedecd3ba6913e39fef49bff361ee583f17f00ec05"),
     Package("web-libblkid1", "https://deb.debian.org/debian/pool/main/u/util-linux/libblkid1_2.41.5-0+deb13u1_amd64.deb", 171612L, "81535f3c2c0efc732965907c8749103a0a26377c761622c9ce39b4c92dcde52f"),
-    Package("i386-libglx-mesa0", "https://deb.debian.org/debian/pool/main/m/mesa/libglx-mesa0_25.0.7-2+deb13u1_i386.deb", 145600L, "17899990360a7c885777343f837f0da145d6175e670d929b1555ff4bf77681cb"),
-    Package("i386-mesa-libgallium", "https://deb.debian.org/debian/pool/main/m/mesa/mesa-libgallium_25.0.7-2+deb13u1_i386.deb", 9848040L, "981a6f758f1ac3b838c9d09c40e75b6e5788df300972ae4d79aab325a9ea7882"),
-    Package("i386-libgl1-mesa-dri", "https://deb.debian.org/debian/pool/main/m/mesa/libgl1-mesa-dri_25.0.7-2+deb13u1_i386.deb", 44720L, "c5886813cd61d9cb94bba70930aa106faa38a505f602364864529a2851fd1eec"),
-    Package("i386-libllvm19", "https://deb.debian.org/debian/pool/main/l/llvm-toolchain-19/libllvm19_19.1.7-3+b1_i386.deb", 30339124L, "a285dd9bf5f9552084a68886ce1ac1cc83913cc9b68dfb58504e17c06d0f9846"),
     Package("i386-libatomic1", "https://deb.debian.org/debian/pool/main/g/gcc-14/libatomic1_14.2.0-19_i386.deb", 7648L, "99b97383f7b8c768e04b5bed83b3854c5a4d9eaed2558632508fde8ef2ec7906"),
     Package("i386-libedit2", "https://deb.debian.org/debian/pool/main/libe/libedit/libedit2_3.1-20250104-1_i386.deb", 98100L, "484df5a0249534e8a1378733f33058a616ff4b9d3349c7830d1b14548e9759c3"),
     Package("i386-libtinfo6", "https://deb.debian.org/debian/pool/main/n/ncurses/libtinfo6_6.5+20250216-2_i386.deb", 349776L, "3488ab080c07056b2ddef81f3d75fac7358ebfd63ac04a224fa87571152f39b7"),
     Package("i386-libxml2", "https://deb.debian.org/debian/pool/main/libx/libxml2/libxml2_2.12.7+dfsg+really2.9.14-2.1+deb13u3_i386.deb", 734672L, "361ae44454c7bbdb0a01a3564a9838a0fc5d32b563e4a7f03bcae8d4b484588b"),
-    Package("i386-libz3-4", "https://deb.debian.org/debian/pool/main/z/z3/libz3-4_4.13.3-1_i386.deb", 9210568L, "9d2e21a41837b7d3dbb97cebf38a7f14b5d4dc1e12a14c0cc3a10c99b198b66d"),
     Package("i386-libxcb-glx0", "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-glx0_1.17.0-2+b1_i386.deb", 123664L, "eec799cf9a756f8b8ec5357d21ae973e526ce2ccce8be2e141695f7337df0902"),
     Package("i386-libxcb-shm0", "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-shm0_1.17.0-2+b1_i386.deb", 105372L, "c96eb689f88d25e284328eff50f2faf334c13648ef5ea66fe7e1a3ef5849b0b5"),
     Package("i386-libxxf86vm1", "https://deb.debian.org/debian/pool/main/libx/libxxf86vm/libxxf86vm1_1.1.4-1+b4_i386.deb", 20136L, "b3f612262c335fde6536d4fa62df37640a5e376c29e8e484bfce70f7ee6eabd0"),
@@ -559,7 +565,7 @@ private val steamLibraries = listOf(
     Package("i386-libbsd0", "https://deb.debian.org/debian/pool/main/libb/libbsd/libbsd0_0.12.2-2_i386.deb", 134068L, "72dccfe87335f7c5efde97345b3ddf3157fdc5b0c441a8cb413722928ddcd510"),
     Package("i386-libmd0", "https://deb.debian.org/debian/pool/main/libm/libmd/libmd0_1.1.0-2+b1_i386.deb", 38444L, "42e150e95df064f5e9704cca46fc6d5755416681c96811cfa468e5a638dd425d"),
 ) + wevPackages.filter { it.name == "xkb-data" } + winePackages.filter { it.name in setOf("libc6", "libgcc-s1") } +
-    graphicsPackages.filter { it.name in setOf("libstdc++6", "libx11-6", "libxcb1", "libxau6", "libxdmcp6", "libbsd0", "libmd0") }
+    graphicsPackages.filter { it.name in setOf("libllvm19", "libz3-4", "libelf1t64", "libedit2", "libtinfo6", "libxcb-present0", "libxcb-sync1", "libstdc++6", "libx11-6", "libxcb1", "libxau6", "libxdmcp6", "libbsd0", "libmd0") }
 
 internal suspend fun prepareLinuxSteam(context: Context, session: File, home: File,
     builder: (File, List<String>) -> ProcessBuilder, proton: Boolean) = fexCacheLock.withLock {

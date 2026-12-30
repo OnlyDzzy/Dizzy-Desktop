@@ -4,6 +4,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WindowStackTest {
+    @Test fun offlineMonitorWindowsAreReachableAndStillProtectTheProfile() {
+        val phone = WindowStack()
+        val monitor = WindowStack("monitor")
+        phone.peer = monitor
+        monitor.peer = phone
+        phone.open("Debian", null)
+        val manager = phone.active!!
+        monitor.space = 3
+        monitor.open("Files", null)
+        val files = monitor.active!!
+        val session = files.session
+        files.minimized = true
+        phone.destination = monitor
+        assertNull(phone.disconnectedMonitor)
+        phone.destination = null
+        assertFalse(phone.isOnlyWindow(manager))
+        assertTrue(phone.disconnectedMonitor!!.move(files, phone))
+        assertNull(phone.disconnectedMonitor)
+        assertSame(session, phone.active!!.session)
+        assertFalse(phone.isOnlyWindow(manager))
+        phone.close(files)
+        assertTrue(phone.isOnlyWindow(manager))
+        monitor.restore(DesktopTask("Debian", null, 0, "monitor"))
+        // A restored task on another virtual desktop is not active.
+        val duplicate = monitor.ordered().single()
+        assertFalse(monitor.move(duplicate, phone))
+        phone.disconnectedMonitor!!.close(duplicate)
+        assertTrue(phone.isOnlyWindow(manager))
+        assertSame(manager, phone.active)
+    }
+
     @Test fun transferPreservesProcessAndAvoidsProfileCollision() {
         val phone = WindowStack()
         val monitor = WindowStack("monitor")

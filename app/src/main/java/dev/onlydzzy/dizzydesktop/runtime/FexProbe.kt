@@ -393,7 +393,7 @@ private suspend fun runFexStep(session: File, builder: (File, List<String>) -> P
 
 internal suspend fun probeFex(context: Context, builder: (File, List<String>) -> ProcessBuilder): String {
     val session = File(context.cacheDir, "fex-test")
-    session.deleteRecursively()
+    deleteTreeNoFollow(session)
     check(session.mkdir()) { "Нет места для проверки FEX" }
     try {
         prepareFex(context, session, builder)
@@ -404,7 +404,7 @@ internal suspend fun probeFex(context: Context, builder: (File, List<String>) ->
         runFexStep(session, builder, "FEX", "/tmp/usr/bin/FEX", "/tmp/probe", requireMarker = true)
         return "Linux x86-64 выполнен · запуск и завершение за ${SystemClock.elapsedRealtime() - start} мс"
     } finally {
-        session.deleteRecursively()
+        deleteTreeNoFollow(session)
     }
 }
 

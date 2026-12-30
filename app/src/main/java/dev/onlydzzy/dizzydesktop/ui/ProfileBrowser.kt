@@ -26,6 +26,7 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
     var fastSteam by remember { mutableStateOf(graphics.getBoolean("steamFast", true)) }
     var armGpu by remember { mutableStateOf(graphics.getBoolean("armUseGpu", true)) }
     var armStatus by remember { mutableStateOf("") }
+    var confirmArm by remember { mutableStateOf(false) }
     LaunchedEffect(gaming, active) {
         if (gaming && active) while (isActive) {
             armStatus = graphics.getString("steamArmStatus", null).orEmpty()
@@ -144,7 +145,7 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
         Row(Modifier.horizontalScroll(rememberScrollState()).height(40.dp)) {
             if (busy) TextButton(onClick = { transfer?.cancel(); status = "Отменено" }) { Text("Отмена") }
             if (gaming) {
-                Button(enabled = !busy, onClick = { launchProgram(DesktopBackend.steamArm) }) { Text("Steam ARM64") }
+                Button(enabled = !busy, onClick = { confirmArm = true }) { Text("Steam ARM64 · тест") }
                 TextButton(onClick = {
                     armGpu = !armGpu
                     graphics.edit().putBoolean("armUseGpu", armGpu).apply()
@@ -179,7 +180,9 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
         key(path) {
             LazyColumn(Modifier.weight(1f)) {
                 if (gaming && path == games) item {
-                    Text("ARM64 · " + armStatus.ifEmpty { "Отдельный профиль. Первая загрузка около 550 МиБ." }, style = MaterialTheme.typography.bodySmall)
+                    Text("ARM64 · песочница CEF не подтверждена. Не вводите данные аккаунта.",
+                        color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
+                    if (armStatus.isNotEmpty()) Text(armStatus, style = MaterialTheme.typography.bodySmall)
                     Text("Steam Linux · экспериментальный запуск. Устанавливайте игры в G:\\Название игры. Для запуска откройте папку игры и нажмите EXE.", style=MaterialTheme.typography.bodySmall)
                 }
                 if (rows.isEmpty() && !busy) item { Text("Нет файлов",Modifier.padding(10.dp)) }
@@ -204,6 +207,20 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
             }
         }
     }
+    if (confirmArm) AlertDialog(
+        onDismissRequest = { confirmArm = false },
+        title = { Text("Проверить Steam ARM64 без входа?") },
+        text = {
+            Text("Защита встроенного браузера Steam (песочница CEF) не подтверждена. Не вводите логин, пароль или код и не сканируйте QR-код.\n\nТест использует отдельный профиль. Первая загрузка займёт около 550 МиБ.")
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = {
+                confirmArm = false
+                launchProgram(DesktopBackend.steamArm)
+            }) { Text("Запустить тест") }
+        },
+        dismissButton = { TextButton(onClick = { confirmArm = false }) { Text("Отмена") } },
+    )
     executable?.let { name ->
         AlertDialog(onDismissRequest = { executable = null }, title = { Text(name, maxLines = 2) },
             text = { Text("Запускайте только доверенные EXE. Для игр выбирайте диск G:. Программа получит доступ к файлам профиля и диску C. Настройки Wine сохраняются.") },

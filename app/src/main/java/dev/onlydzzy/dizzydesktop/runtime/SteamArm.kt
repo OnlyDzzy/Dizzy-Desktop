@@ -117,9 +117,8 @@ internal fun createArmAliases(stage: File) {
     check(aliases.resolve("libgtk-x11-2.0.so.0").isFile) { "Не удалось подготовить Steam Runtime ARM64" }
 }
 
-// Positive evidence only. Android can hide procfs entries, and a device handle
-// alone is not proof that every Chromium compositor operation is accelerated.
-internal fun armHelperHasKgsl(marker: File, procRoot: File = File("/proc")): Boolean = runCatching {
+// Inspect only this session's helper tree. Never persist command lines.
+private fun visitArmHelpers(marker: File, procRoot: File, visit: (File, List<String>, Int) -> Boolean): Boolean = runCatching {
     val pid = marker.readText().trim().toInt()
     val queue = ArrayDeque<Pair<Int, Int>>()
     queue.add(pid to 0)
@@ -140,14 +139,85 @@ internal fun armHelperHasKgsl(marker: File, procRoot: File = File("/proc")): Boo
                 children.trim().split(' ').mapNotNull { it.toIntOrNull() }.forEach { queue.add(it to depth + 1) }
             }
         }
-        // The ARM build can keep the zygote command line after forking.
-        val gpuChild = "--type=gpu-process" in argv || ("--type=zygote" in argv && tasks.any {
-            runCatching { it.resolve("comm").readText().trim() }.getOrNull() == "GpuWatchdog"
-        })
-        if (depth != 0 && !gpuChild) continue
-        if (proc.resolve("fd").listFiles()?.any {
-                runCatching { java.nio.file.Files.readSymbolicLink(it.toPath()).toString() }.getOrNull() == "/dev/kgsl-3d0"
-            } == true) return true
+        if (visit(proc, argv, depth)) return true
     }
     false
 }.getOrDefault(false)
+
+// An open device handle alone does not establish hardware rasterization.
+internal fun armHelperHasKgsl(marker: File, procRoot: File = File("/proc")): Boolean =
+    visitArmHelpers(marker, procRoot) { proc, argv, depth ->
+        val gpuChild = "--type=gpu-process" in argv || ("--type=zygote" in argv &&
+            proc.resolve("task").listFiles().orEmpty().take(128).any {
+                runCatching { it.resolve("comm").readText().trim() }.getOrNull() == "GpuWatchdog"
+            })
+        (depth == 0 || gpuChild) && proc.resolve("fd").listFiles()?.any {
+            runCatching { java.nio.file.Files.readSymbolicLink(it.toPath()).toString() }.getOrNull() == "/dev/kgsl-3d0"
+        } == true
+    }
+
+internal enum class ArmSandbox { UNKNOWN, DISABLED, FILTERED }
+
+private val disabledSandboxFlags = setOf("--no-sandbox", "-no-sandbox", "-no-cef-sandbox",
+    "-cef-disable-sandbox", "--disable-seccomp-filter-sandbox")
+
+// Android's own seccomp filter is inherited by every process. Require additional
+// filtering in a renderer. Absence of --no-sandbox alone proves nothing.
+internal fun armSandbox(marker: File, procRoot: File = File("/proc")): ArmSandbox {
+    var baseline: Int? = null
+    var filtered = false
+    val disabled = visitArmHelpers(marker, procRoot) { proc, argv, depth ->
+        if (argv.any { it.substringBefore('=') in disabledSandboxFlags })
+            return@visitArmHelpers true
+        // Valve's ARM client can keep the zygote command line after forking.
+        val renderer = "--type=renderer" in argv || (depth >= 2 && "--type=zygote" in argv &&
+            proc.resolve("task").listFiles().orEmpty().take(128).any {
+                runCatching { it.resolve("comm").readText().trim() }.getOrNull() == "CrRendererMain"
+            })
+        if (depth == 0 || renderer) {
+            val status = runCatching { proc.resolve("status").readLines() }.getOrNull().orEmpty()
+            fun value(name: String) = status.firstOrNull { it.startsWith("$name:") }
+                ?.substringAfter(':')?.trim()?.toIntOrNull()
+            val filters = value("Seccomp_filters")
+            if (depth == 0) baseline = filters
+            else if (value("NoNewPrivs") == 1 && value("Seccomp") == 2 &&
+                filters != null && filters > (baseline ?: Int.MAX_VALUE)) filtered = true
+        }
+        false
+    }
+    return when {
+        disabled -> ArmSandbox.DISABLED
+        filtered -> ArmSandbox.FILTERED
+        else -> ArmSandbox.UNKNOWN
+    }
+}
+
+internal class ArmSandboxGuard(
+    private val directory: File,
+    private val inspect: (File) -> ArmSandbox = { armSandbox(it) },
+) {
+    private val marker = directory.resolve("arm-helper")
+    private var started: Long? = null
+    private var next = 0L
+    private var verifiedPid: Int? = null
+
+    fun checkSession(now: Long, exited: Boolean = false): Boolean {
+        if (!exited && now < next) return verifiedPid != null
+        next = now + if (verifiedPid == null) 1000 else 5000
+        val unsafe = "Steam ARM64 остановлен. WebHelper отключил песочницу CEF. Не вводите данные аккаунта."
+        val unverified = "Steam ARM64 остановлен. Не удалось подтвердить защиту CEF на этом устройстве."
+        check(!directory.resolve("arm-unsafe").exists()) { unsafe }
+        check(!directory.resolve("arm-restarts-exhausted").exists()) { unverified }
+        if (!marker.exists() && started == null) return false // Valve installer
+        val first = started ?: now.also { started = it }
+        val pid = runCatching { marker.readText().trim().toInt() }.getOrNull()
+        val state = if (pid != null) inspect(marker) else ArmSandbox.UNKNOWN
+        check(state != ArmSandbox.DISABLED) { unsafe }
+        if (verifiedPid != null && !exited) {
+            check(verifiedPid == pid && state == ArmSandbox.FILTERED) { unverified }
+        }
+        if (state == ArmSandbox.FILTERED) verifiedPid = pid
+        check(verifiedPid != null || now - first < 90_000) { unverified }
+        return verifiedPid != null
+    }
+}

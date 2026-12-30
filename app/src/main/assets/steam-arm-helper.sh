@@ -1,15 +1,25 @@
 #!/bin/dash
 set -eu
 cd "$HOME/.local/share/Steam/steamrtarm64"
+for arg do
+    case "${arg%%=*}" in
+        --no-sandbox|-no-sandbox|-no-cef-sandbox|-cef-disable-sandbox|--disable-seccomp-filter-sandbox)
+            touch /tmp/arm-unsafe
+            exit 1 ;;
+    esac
+done
 echo "$$" > /tmp/arm-helper
 # Steam can silently respawn a failed Chromium process without exiting.
 # Limit retries to this session. Keep the saved GPU preference unchanged.
-if [ "$DIZZY_ARM_GPU" = 1 ]; then
-    echo retry >> /tmp/arm-attempts
-    if [ "$(wc -l < /tmp/arm-attempts)" -ge 3 ]; then
-        DIZZY_ARM_GPU=0
-        touch /tmp/arm-helper-cpu
-    fi
+echo retry >> /tmp/arm-attempts
+attempts=$(wc -l < /tmp/arm-attempts)
+if [ "$attempts" -gt 3 ]; then
+    touch /tmp/arm-restarts-exhausted
+    exit 1
+fi
+if [ "$DIZZY_ARM_GPU" = 1 ] && [ "$attempts" -ge 3 ]; then
+    DIZZY_ARM_GPU=0
+    touch /tmp/arm-helper-cpu
 fi
 export LD_LIBRARY_PATH="/opt/gpu/usr/lib/aarch64-linux-gnu:$PWD:$HOME/runtime-1/arm-libs:/usr/lib/aarch64-linux-gnu:$HOME/runtime-1/arm-runtime/lib/pulseaudio:$HOME/runtime-1/arm-runtime/lib/nss"
 export STEAM_RUNTIME=1

@@ -88,7 +88,10 @@ internal fun ProfileBackupPanel(manager: DebianRuntimeManager, exclusive: Boolea
         }
         if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.secondary)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        else if (!exclusive) Text("Закройте остальные окна на телефоне и мониторе, включая свёрнутые.")
+        else if (!exclusive) {
+            Text("Закройте остальные окна на телефоне и мониторе, включая свёрнутые.")
+            DisconnectedWindows(stack)
+        }
         else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(password, { password = it }, Modifier.weight(1f), singleLine = true,

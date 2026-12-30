@@ -123,19 +123,23 @@ internal object WaylandPreview {
                         var checkArmMode = arm && directory.resolve("arm-gpu").isFile
                         var gpuChecks = if (checkArmMode && directory.resolve("arm-turnip").isFile) 12 else 0
                         var nextGpuCheck = 0L
+                        val sandbox = if (arm) ArmSandboxGuard(directory) else null
                         suspend fun checkClient() {
+                            val sandboxReady = sandbox?.checkSession(android.os.SystemClock.elapsedRealtime(),
+                                exited = !running.isAlive) ?: true
                             if (steam && !steamReady && android.os.SystemClock.elapsedRealtime() >= nextReport) {
                                 val now = android.os.SystemClock.elapsedRealtime()
                                 nextReport = now + 1000
                                 val stage = File(directory, "steam-stage").takeIf { it.isFile }?.readText()?.trim()
                                 val progress = checkNotNull(updater).read(directory, stage)
-                                onStage(progress.copy(label = "${progress.label} · ${(now - steamStart) / 1000} с"))
+                                val label = if (stage == "browser" && !sandboxReady) "Проверяем песочницу CEF" else progress.label
+                                onStage(progress.copy(label = "$label · ${(now - steamStart) / 1000} с"))
                                 // The helper can abort several times immediately after installation.
                                 if (stage == "browser") {
                                     val started = browserStartedAt ?: now.also { browserStartedAt = it }
                                     val elapsed = now - started
-                                    // Stop waiting even if a driver reports stale/blank pixels.
-                                    steamReady = elapsed >= 90_000 || (elapsed >= 10_000 && (!arm || hasContent(handle)))
+                                    // A timeout or nonblank pixels must never authorize an unverified ARM helper.
+                                    steamReady = sandboxReady && (elapsed >= 90_000 || (elapsed >= 10_000 && (!arm || hasContent(handle))))
                                 }
                             }
                             if (checkArmMode && android.os.SystemClock.elapsedRealtime() >= nextGpuCheck) {

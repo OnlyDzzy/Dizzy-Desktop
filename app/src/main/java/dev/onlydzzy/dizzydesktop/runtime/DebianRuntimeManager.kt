@@ -18,7 +18,7 @@ import javax.net.ssl.HttpsURLConnection
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
-data class DebianRuntimeStatus(val installed: Boolean, val sizeBytes: Long)
+data class DebianRuntimeStatus(val installed: Boolean, val sizeBytes: Long, val cleanupPending: Boolean = false)
 private val gpuGate = Any()
 private val audioGate = Any()
 private val profileGate = Any()
@@ -32,7 +32,10 @@ private const val SIZE = 30_284_291L
 private const val REPO = "library/debian"
 
 class DebianRuntimeManager(private val context: Context) {
-    private val rootfs = File(context.filesDir, "linux/debian/rootfs")
+    private val environmentFiles = DebianFiles(context.filesDir, BuildConfig.TEST_LVP)
+    private val rootfs = environmentFiles.root
+    private val firefoxDir = environmentFiles.firefox
+    private val gpuDir = environmentFiles.gpu
     private val userHome = File(context.filesDir, "linux/profile/home/dizzy")
     private val profileMarker = File(userHome, ".dizzy-profile")
     fun profileReady() = profileMarker.isFile
@@ -66,6 +69,11 @@ class DebianRuntimeManager(private val context: Context) {
         if (!profileMarker.exists()) profileMarker.writeText("Dizzy user profile\n")
     }
     internal suspend fun transferProfile(uri: android.net.Uri, password: CharArray, restore: Boolean, screens: ProfileExtras): Pair<Int, ProfileExtras?> =
+        runtimeAccess.exclusive(if (restore) "Восстанавливаем профиль…" else "Создаём копию профиля…") {
+            transferLocked(uri, password, restore, screens)
+        }
+
+    private suspend fun transferLocked(uri: android.net.Uri, password: CharArray, restore: Boolean, screens: ProfileExtras) =
         withContext(Dispatchers.IO) {
             aptLock.withLock {
                 synchronized(profileGate) {
@@ -97,9 +105,22 @@ class DebianRuntimeManager(private val context: Context) {
             }
         }
 
-    fun status() = DebianRuntimeStatus(File(rootfs, ".dizzy-debian-installed").isFile, rootfs.walkTopDown().onEnter { !java.nio.file.Files.isSymbolicLink(it.toPath()) }.filter { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) }.sumOf { it.length() })
+    fun quickStatus() = DebianRuntimeStatus(installed(), 0, environmentFiles.pending)
 
-    suspend fun install(progress: suspend (Int) -> Unit): DebianRuntimeStatus = withContext(Dispatchers.IO) {
+    fun status() = quickStatus().copy(sizeBytes = rootfs.walkTopDown().onEnter { !java.nio.file.Files.isSymbolicLink(it.toPath()) }.filter { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) }.sumOf { it.length() })
+
+    suspend fun install(progress: suspend (Int) -> Unit): DebianRuntimeStatus =
+        runtimeAccess.exclusive("Устанавливаем Debian…") {
+            withContext(Dispatchers.IO) {
+                aptLock.withLock {
+                    environmentFiles.checkParents()
+                    check(!installed() && !environmentFiles.pending) { "Проверьте состояние среды Debian" }
+                    installDebian(progress).also { ensureProfile() }
+                }
+            }
+        }
+
+    private suspend fun installDebian(progress: suspend (Int) -> Unit): DebianRuntimeStatus {
         val parent = rootfs.parentFile!!
         parent.mkdirs()
         val archive = File(context.cacheDir, "debian-layer.tar.gz")
@@ -132,20 +153,24 @@ class DebianRuntimeManager(private val context: Context) {
             } finally { conn.disconnect() }
             val actual = hash.digest().joinToString("") { "%02x".format(it) }
             if (actual != DIGEST) throw RuntimeIntegrityException("Layer checksum mismatch")
-            if (temp.exists()) temp.deleteRecursively()
+            deleteTreeNoFollow(temp)
             temp.mkdirs()
             extract(archive, temp)
             File(temp, ".dizzy-debian-installed").writeText("sha256:" + DIGEST)
-            if (rootfs.exists()) rootfs.deleteRecursively()
+            deleteTreeNoFollow(rootfs)
             check(temp.renameTo(rootfs)) { "Cannot finalize Debian rootfs" }
-            status()
+            return status()
         } finally {
             archive.delete()
-            if (temp.exists()) temp.deleteRecursively()
+            deleteTreeNoFollow(temp)
         }
     }
 
-    suspend fun remove() = withContext(Dispatchers.IO) { aptLock.withLock { if (rootfs.exists()) rootfs.deleteRecursively(); firefoxDir.deleteRecursively(); gpuDir.deleteRecursively() } }
+    suspend fun remove() = runtimeAccess.exclusive("Удаляем Debian…") {
+        withContext(Dispatchers.IO) {
+            aptLock.withLock { environmentFiles.remove() }
+        }
+    }
 
 
     private fun commandBuilder(command: List<String>, bindings: List<String> = emptyList(), binary: String = "libdizzyproot.so", user: Boolean = false, home: File = userHome): ProcessBuilder {
@@ -386,7 +411,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         synchronized(audioGate) {
             if (!prefix.isDirectory) {
                 val partial = File(prefix.parentFile, "audio.partial")
-                partial.deleteRecursively()
+                deleteTreeNoFollow(partial)
                 context.assets.open("audio.tgz").use { extractStream(it, partial) }
                 check(partial.renameTo(prefix))
             }
@@ -603,7 +628,6 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     }
 
     private val armHome = File(context.noBackupFilesDir, "steam-arm64")
-    private val gpuDir = File(context.filesDir, if (BuildConfig.TEST_LVP) "linux/gpu-test" else "linux/gpu-38")
     private val graphics = context.getSharedPreferences("graphics", Context.MODE_PRIVATE)
     private val gpuLib = "/opt/gpu/usr/lib/aarch64-linux-gnu"
     private val browserLibs = "/opt/dizzy/usr/lib/aarch64-linux-gnu:/opt/dizzy/usr/lib/firefox-esr:/opt/audio/usr/lib/aarch64-linux-gnu:/opt/audio/usr/lib/aarch64-linux-gnu/pulseaudio"
@@ -611,11 +635,11 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     private fun ensureGpuFiles() = synchronized(gpuGate) {
         if (!gpuDir.isDirectory) {
             val partial = File(gpuDir.parentFile, "gpu.partial")
-            partial.deleteRecursively()
+            deleteTreeNoFollow(partial)
             try {
                 context.assets.open("gpu.tgz").use { extractStream(it, partial) }
                 check(partial.renameTo(gpuDir))
-            } finally { partial.deleteRecursively() }
+            } finally { deleteTreeNoFollow(partial) }
         }
     }
 
@@ -701,7 +725,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             android.util.Log.i("DizzyGPU", message)
             return false
         }
-        if (!BuildConfig.TEST_LVP) File(context.filesDir, "linux/gpu-test").deleteRecursively()
+        if (!BuildConfig.TEST_LVP) deleteTreeNoFollow(File(context.filesDir, "linux/gpu-test"))
         if (!graphics.getBoolean("turnip", BuildConfig.TEST_LVP)) return false
         if (!BuildConfig.TEST_LVP && !File("/dev/kgsl-3d0").exists()) return report("KGSL недоступен · обычный режим")
         val key = "start-$profileId"
@@ -754,7 +778,11 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 
     internal fun graphicsStatus(profileId: String) = graphics.getString("status-$profileId", "нет данных") ?: "нет данных"
 
-    internal suspend fun runGraphicsBenchmark(profileId: String): String = withContext(Dispatchers.IO) {
+    internal suspend fun runGraphicsBenchmark(profileId: String): String = runtimeAccess.client {
+        benchmark(profileId)
+    }
+
+    private suspend fun benchmark(profileId: String): String = withContext(Dispatchers.IO) {
         synchronized(gpuGate) {
             if (!BuildConfig.TEST_LVP && !File("/dev/kgsl-3d0").exists()) {
                 return@withContext "Turnip недоступен: Android не предоставил /dev/kgsl-3d0"
@@ -773,7 +801,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                     val text = if (result.passed) "${result.fps} FPS · ${result.frameMs} мс/кадр" else result.text
                     graphics.edit().putString("benchmark-$profileId", text).apply()
                     text
-                } finally { directory.deleteRecursively() }
+                } finally { deleteTreeNoFollow(directory) }
             }.getOrElse { "Ошибка графического теста: ${it.message ?: "неизвестная ошибка"}" }
         }
     }
@@ -795,7 +823,6 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         graphics.edit().remove("start-$profileId").apply()
     }
 
-    private val firefoxDir = File(context.filesDir, "linux/firefox")
     private fun firefoxCommand(directory: File, prefix: File, args: List<String>, profile: File? = null, gpu: Boolean = false, software: Boolean = false): ProcessBuilder {
         val session = "/tmp/dizzy-runtime"
         val fonts = File(prefix, "usr/share/fonts").absolutePath
@@ -835,7 +862,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         val revision = "153.5.1-1"
         if (!marker.exists() || marker.readText() != revision) {
             val partial = File(firefoxDir.parentFile, "firefox.partial")
-            partial.deleteRecursively()
+            deleteTreeNoFollow(partial)
             try {
                 context.assets.open("firefox.tgz").use { extractStream(it, partial) }
                 for (command in listOf(
@@ -851,9 +878,9 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                     check(!process.isAlive && process.exitValue() == 0) { "Firefox: " + File(directory, "setup.log").readText().take(500) }
                 }
                 File(partial, ".installed").writeText(revision)
-                firefoxDir.deleteRecursively()
+                deleteTreeNoFollow(firefoxDir)
                 check(partial.renameTo(firefoxDir))
-            } finally { partial.deleteRecursively() }
+            } finally { deleteTreeNoFollow(partial) }
         }
         val fonts = File(firefoxDir, "usr/share/fonts").absolutePath
         val useGpu = allowGpu && prepareGpu(directory, profileId)
@@ -908,7 +935,11 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         }.redirectOutput(File(directory, "client.log")).start()
     }
 
-    suspend fun runCommand(command: List<String>, timeoutSeconds: Long = 120): String = withContext(Dispatchers.IO) {
+    suspend fun runCommand(command: List<String>, timeoutSeconds: Long = 120): String = runtimeAccess.client {
+        execute(command, timeoutSeconds)
+    }
+
+    private suspend fun execute(command: List<String>, timeoutSeconds: Long): String = withContext(Dispatchers.IO) {
         val process = commandBuilder(command).start()
         if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
             process.destroyForcibly()

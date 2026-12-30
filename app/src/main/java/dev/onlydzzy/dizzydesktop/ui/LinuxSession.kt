@@ -43,13 +43,15 @@ internal class LinuxSession(private val profileId: String) {
         LinuxService.acquire(context)
         job = CoroutineScope(Dispatchers.Main.immediate).launch {
             try {
-                WaylandPreview.show(target, firefox, args, java.io.File(context.filesDir, "wayland-sessions"), profileId, manager, inputs, viewport,
-                    popupVisible, frames, { text -> withContext(Dispatchers.Main) { observer?.copy?.invoke(text) } },
-                    { event -> withContext(Dispatchers.Main) { observer?.action?.invoke(event) } },
-                    { event -> wevEvent = event }, { stage -> steamStage = stage }) {
-                    withContext(Dispatchers.Main) {
-                        presented = true
-                        observer?.ready?.invoke()
+                runtimeAccess.client {
+                    WaylandPreview.show(target, firefox, args, java.io.File(context.filesDir, "wayland-sessions"), profileId, manager, inputs, viewport,
+                        popupVisible, frames, { text -> withContext(Dispatchers.Main) { observer?.copy?.invoke(text) } },
+                        { event -> withContext(Dispatchers.Main) { observer?.action?.invoke(event) } },
+                        { event -> wevEvent = event }, { stage -> steamStage = stage }) {
+                        withContext(Dispatchers.Main) {
+                            presented = true
+                            observer?.ready?.invoke()
+                        }
                     }
                 }
             } catch (e: CancellationException) {

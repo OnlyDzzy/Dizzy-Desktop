@@ -130,7 +130,7 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                                         TranslatorBenchmark(manager, task.profileId, active)
                                     } else RuntimeWindow(Modifier.fillMaxSize(), task.name, task.args, stack.russian,
                                         { stack.russian = !stack.russian }, active, manager, ::launchItem,
-                                        stack.tasks.size == 1 && stack.peer?.tasks.isNullOrEmpty(), task, stack,
+                                        stack.isOnlyWindow(task), task, stack,
                                         { apps = it })
                                 }
                             }

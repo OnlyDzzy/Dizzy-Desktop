@@ -3,6 +3,7 @@ package dev.onlydzzy.dizzydesktop.ui
 import androidx.compose.runtime.*
 import dev.onlydzzy.dizzydesktop.runtime.ProfileExtras
 import dev.onlydzzy.dizzydesktop.runtime.ScreenOptions
+import dev.onlydzzy.dizzydesktop.runtime.runtimeAccess
 
 internal class DesktopTask(val name: String, val args: List<String>?, val slot: Int, val profileId: String = "phone") {
     val session by lazy { LinuxSession(profileId) }
@@ -46,6 +47,11 @@ internal class WindowStack(
     var received by mutableIntStateOf(0)
     var onReceive: () -> Unit = {}
     internal var peer: WindowStack? = null
+    val disconnectedMonitor get() = peer?.takeIf {
+        profileId == "phone" && it.profileId == "monitor" && destination == null && it.tasks.isNotEmpty()
+    }
+
+    fun isOnlyWindow(task: DesktopTask) = tasks.singleOrNull() === task && peer?.tasks.isNullOrEmpty()
     val current get() = tasks.filter { it.space == space }
     val active get() = order.lastOrNull { !it.minimized && it.space == space }
     private fun options() = ScreenOptions(showMonitor, showAssistant, keepAwake, russian, space, scale, resolution)
@@ -74,6 +80,7 @@ internal class WindowStack(
     fun ordered() = order.toList()
 
     fun move(task: DesktopTask, to: WindowStack): Boolean {
+        if (runtimeAccess.busy.value != null) return false
         if (task !in tasks || to.tasks.any { it.name == task.name }) return false
         order.remove(task)
         tasks.remove(task)
@@ -93,6 +100,7 @@ internal class WindowStack(
     fun depth(task: DesktopTask) = order.indexOf(task).toFloat()
 
     fun open(name: String, args: List<String>?) {
+        if (runtimeAccess.busy.value != null) return
         // A transferred browser keeps its profile. Never open that profile twice.
         val other = peer
         val profile = if (name == "Firefox ESR" && other != null &&

@@ -12,6 +12,36 @@ class ProfileExtrasTest {
     private val extras = ProfileExtras(phone, phone.copy(space = 3), listOf("galculator"))
     private val password = "test password".toCharArray()
 
+    @Test fun onlySuccessfulRestoresInvalidateSteamToolsForBothArchiveVersions() {
+        val home = temp.newFolder("dizzy")
+        home.resolve(".dizzy-profile").writeText("marker")
+        val archive = ProfileArchive(home)
+        val base = home.resolve(".local/share/Steam/ubuntu12_32")
+        val stamp = base.resolve("steam-runtime/.dizzy-tools")
+        val tar = base.resolve("steam-runtime.tar.xz")
+        val checksum = base.resolve("steam-runtime.tar.xz.checksum")
+        stamp.parentFile!!.mkdirs()
+        tar.writeText("local archive")
+        checksum.writeText("version")
+        home.resolve(".dizzy-tools").writeText("unrelated")
+        for (metadata in listOf(null, extras)) {
+            stamp.writeText("version")
+            val out = ByteArrayOutputStream()
+            archive.write(out, password, metadata) {}
+            val bytes = out.toByteArray()
+            assertEquals("version", stamp.readText())
+            assertTrue(runCatching {
+                archive.restore(bytes.copyOf(bytes.size - 1).inputStream(), password) {}
+            }.isFailure)
+            assertEquals("version", stamp.readText())
+            archive.restore(bytes.inputStream(), password) {}
+            assertFalse(stamp.exists())
+            assertEquals("version", checksum.readText())
+            assertEquals("local archive", tar.readText())
+            assertEquals("unrelated", home.resolve(".dizzy-tools").readText())
+        }
+    }
+
     @Test fun restoreBothProfilesAndLegacy() {
         val home = temp.newFolder("home")
         File(home, ".dizzy-profile").writeText("marker")

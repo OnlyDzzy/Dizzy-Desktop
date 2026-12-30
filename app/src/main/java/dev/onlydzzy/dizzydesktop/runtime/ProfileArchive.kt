@@ -192,6 +192,10 @@ internal class ProfileArchive(private val home: File, private val firefox: File 
                 }
             }
             require(input.read() == -1 && File(incoming, ".dizzy-profile").isFile)
+            // Both archive versions omit symlinks. Invalidate the generated
+            // Steam libraries only in the authenticated, not-yet-active home.
+            val tools = File(incoming, ".local/share/Steam/ubuntu12_32/steam-runtime/.dizzy-tools")
+            if (tools.isFile) Files.delete(tools.toPath())
             tick()
             val sources = if (extended) listOf(incoming, File(stage, "firefox"), File(stage, "meta"))
                 else listOf(incoming)

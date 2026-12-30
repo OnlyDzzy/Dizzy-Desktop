@@ -64,10 +64,24 @@ if [ "${2:-}" = "$HOME/.local/share/Steam/ubuntu12_32/steam" ]; then
     fi
     runtime=ubuntu12_32/steam-runtime
     lib="$PWD/$runtime"
-    if [ -f "$runtime.tar.xz" ] && ! cmp -s "$runtime.tar.xz.checksum" "$runtime/.dizzy-tools"; then
+    # Older restored profiles can retain the checksum while missing every link.
+    runtime_links() {
+        for alias in "$runtime"/usr/lib/i386-linux-gnu/*.so.*; do
+            if [ -L "$alias" ] && [ -f "$alias" ]; then return 0; fi
+        done
+        return 1
+    }
+    if ! runtime_links || { [ -f "$runtime.tar.xz" ] && ! cmp -s "$runtime.tar.xz.checksum" "$runtime/.dizzy-tools"; }; then
+        if [ ! -s "$runtime.tar.xz" ] || [ ! -s "$runtime.tar.xz.checksum" ]; then
+            echo "Нет архива Steam Runtime или его контрольной суммы. Проверьте файлы клиента Steam."
+            exit 1
+        fi
         mkdir -p "$runtime"
+        # A partial extraction must not be reused, even if a link was created.
+        rm -f "$runtime/.dizzy-tools"
         echo unpack > /tmp/steam-stage
         tar -b 256 -xJf "$runtime.tar.xz" -C ubuntu12_32 --no-same-owner --wildcards 'steam-runtime/usr/lib/i386-linux-gnu/*' 'steam-runtime/lib/i386-linux-gnu/*' 'steam-runtime/usr/lib/x86_64-linux-gnu/*' 'steam-runtime/lib/x86_64-linux-gnu/*' 'steam-runtime/usr/libexec/*'
+        runtime_links || { echo "Не удалось восстановить ссылки Steam Runtime"; exit 1; }
         cp "$runtime.tar.xz.checksum" "$runtime/.dizzy-tools"
     fi
     if [ -d "$runtime/usr/lib/i386-linux-gnu" ]; then

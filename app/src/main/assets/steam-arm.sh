@@ -23,7 +23,9 @@ if [ -x steamrtarm64/steamwebhelper ]; then
     done
 fi
 echo client >/tmp/steam-stage
-set -- ./steamrtarm64/steam
+# Ask Valve to keep CEF sandboxing enabled even after a helper crash.
+# The client can still add its own switches. Dizzy checks the actual children.
+set -- ./steamrtarm64/steam -cef-force-sandbox
 if [ "$DIZZY_ARM_GPU" = 1 ]; then
     # Keep the launcher's X11 window usable on servers without DRI3.
     # The WebHelper wrapper enables Vulkan for the Chromium interface.

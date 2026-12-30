@@ -502,6 +502,7 @@ internal fun WorkspacePanel(stack: WindowStack, remote: Boolean, modifier: Modif
                 close()
             }
         }
+        DisconnectedWindows(stack, close)
         val task = stack.active
         if (task != null) {
             Text("Перенести · " + when (task.name) {

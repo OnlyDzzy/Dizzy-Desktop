@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import dev.onlydzzy.dizzydesktop.R
 import dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeManager
 import dev.onlydzzy.dizzydesktop.runtime.DebianApp
-import dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeStatus
+import dev.onlydzzy.dizzydesktop.runtime.runtimeAccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,7 +39,9 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     }
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf(DebianRuntimeStatus(manager.installed(), 0)) }
+    val operation by runtimeAccess.busy.collectAsState()
+    var status by remember { mutableStateOf(manager.quickStatus()) }
+    var confirmRemove by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -55,8 +57,8 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var recovery by remember { mutableStateOf(false) }
     var showCatalog by remember { mutableStateOf(false) }
     var refreshApps by remember { mutableIntStateOf(0) }
-    LaunchedEffect(status.installed, refreshApps, showCatalog) {
-        if (initial == "Debian" && status.installed && !showCatalog) {
+    LaunchedEffect(operation, refreshApps, showCatalog) {
+        if (initial in listOf("Debian", "Terminal") && operation == null && !showCatalog) {
             status = withContext(kotlinx.coroutines.Dispatchers.IO) { manager.status() }
         }
     }
@@ -69,6 +71,41 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var framePresented by remember { mutableStateOf(false) }
     var hasUpdaterFrame by remember { mutableStateOf(false) }
     var keyboard by remember { mutableStateOf<(Boolean) -> Unit>({}) }
+    if (confirmRemove) AlertDialog(
+        onDismissRequest = { confirmRemove = false },
+        title = { Text(if (status.cleanupPending) "Завершить удаление Debian?" else "Удалить среду Debian?") },
+        text = {
+            Text("Будут удалены система Debian, установленные пакеты, изменения системных файлов и распакованные компоненты Firefox и графики.\n\nДомашняя папка, игры и профили Firefox сохранятся. Для запуска Linux потребуется заново установить Debian.")
+        },
+        confirmButton = {
+            TextButton(enabled = exclusive && !busy && operation == null, onClick = {
+                confirmRemove = false
+                if (!stack.isOnlyWindow(task) || busy || runtimeAccess.busy.value != null) return@TextButton
+                busy = true
+                error = null
+                installMessage = null
+                scope.launch {
+                    try {
+                        manager.remove()
+                        commandOutput = null
+                        showApps = false
+                        apps = emptyList()
+                        updateApps(emptyMap())
+                        installStep = 1
+                        installMessage = "Среда Debian удалена. Профиль сохранён."
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = "Не удалось завершить удаление Debian. ${e.message.orEmpty().take(180)}"
+                    } finally {
+                        status = manager.quickStatus()
+                        busy = false
+                    }
+                }
+            }) { Text("Удалить Debian") }
+        },
+        dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Отмена") } },
+    )
     Surface(modifier, color = Color(0xff160f24)) {
         Column(Modifier.fillMaxSize()) {
             if (waylandOpen && initial != "Firefox ESR" && !DesktopBackend.shellControls(desktopArgs)) {
@@ -121,7 +158,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                     )
                     if (!framePresented && DesktopBackend.isSteam(desktopArgs)) {
                         val progress = task.session.steamStage
-                        if (!progress.nativeWindow || !hasUpdaterFrame) SteamLoading(progress)
+                        if (desktopArgs == DesktopBackend.steamArm || !progress.nativeWindow || !hasUpdaterFrame) SteamLoading(progress)
                     } else if (!framePresented) {
                         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
                             Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -130,6 +167,13 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                             }
                         }
                     }
+                }
+            } else if (!profile && operation != null) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(operation.orEmpty())
+                    if (busy && installStep == 2 && progress < 100) {
+                        LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
+                    } else LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             } else if (profile) {
                 ProfileBackupPanel(manager, exclusive, stack, { refreshApps++ }) { profile = false }
@@ -147,7 +191,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 Text(stringResource(R.string.debian_runtime_title), style = MaterialTheme.typography.titleLarge)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(showApps && !showCatalog, { showApps = true; showCatalog = false }, label = { Text("Установленные") })
-                    FilterChip(showCatalog,enabled = !busy,onClick = { showApps = true; showCatalog = true }, label = { Text("Каталог") })
+                    FilterChip(showCatalog,enabled = !busy && status.installed,onClick = { showApps = true; showCatalog = true }, label = { Text("Каталог") })
                     FilterChip(false, { profile = true }, enabled = !busy, label = { Text("Профиль") })
                     if (status.installed) FilterChip(false, { recovery = true }, enabled = !busy,
                         label = { Text("Восстановление") })
@@ -163,7 +207,9 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                             trailingContent = { TextButton(onClick = { launchApp(app.name) }) { Text("Открыть") } })
                     }
                 }
-                if (!status.installed) {
+                if (status.cleanupPending) {
+                    Text("Удаление Debian прервано. Завершите очистку перед новой установкой.")
+                } else if (!status.installed) {
                     Text("Dizzy Desktop Shell", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.secondary)
                     StepRow(1, installStep, "Подготовить Debian ARM64")
                     StepRow(2, installStep, "Распаковать системную среду")
@@ -175,18 +221,20 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 if (!status.installed || status.sizeBytes > 0) Text(if (status.installed) stringResource(R.string.debian_installed, status.sizeBytes / 1_048_576) else stringResource(R.string.debian_not_installed))
                 if (busy) LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (!exclusive) DisconnectedWindows(stack)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = exclusive && !status.installed && !busy, onClick = {
+                    Button(enabled = exclusive && !status.installed && !status.cleanupPending && !busy, onClick = {
                         busy = true; progress = 0; error = null
                         scope.launch {
-                            try { installStep = 2; status = manager.install { progress = it }; manager.ensureProfile(); installStep = 3; installMessage = "Профиль Dizzy создан" }
+                            try { installStep = 2; status = manager.install { progress = it }; installStep = 3; installMessage = "Профиль Dizzy готов" }
                             catch (cancelled: CancellationException) { throw cancelled }
                             catch (failure: Exception) { error = failure.message ?: "Debian installation failed" }
                             finally { busy = false }
                         }
                     }) { Text(stringResource(R.string.debian_install)) }
-                    TextButton(enabled = exclusive && !busy && status.installed, onClick = { scope.launch { manager.remove(); status = manager.status() } }) {
-                        Text(stringResource(R.string.debian_remove))
+                    TextButton(enabled = exclusive && !busy && (status.installed || status.cleanupPending),
+                        onClick = { confirmRemove = true }) {
+                        Text(if (status.cleanupPending) "Завершить удаление" else stringResource(R.string.debian_remove))
                     }
                     OutlinedButton(enabled = !busy && status.installed, onClick = {
                         busy = true

@@ -19,6 +19,23 @@ private class SteamHelperFailed : IllegalStateException("Steam Linux · не у�
 
 internal data class BrowserInput(val kind: Int, val x: Float = 0f, val y: Float = 0f, val paste: String? = null)
 
+// The dispatcher can sleep in poll() while Android queues an event. Serialize
+// signal delivery with detach so a closed descriptor can never be reused here.
+internal class ClientInputs {
+    private val queue = Channel<BrowserInput>(256)
+    private var signal: (() -> Unit)? = null
+
+    @Synchronized fun wakeWith(callback: (() -> Unit)?) {
+        signal = callback
+    }
+
+    @Synchronized fun trySend(input: BrowserInput) = queue.trySend(input).also {
+        if (it.isSuccess) signal?.invoke()
+    }
+
+    fun tryReceive() = queue.tryReceive()
+}
+
 internal object WaylandPreview {
     private val nativeLibrary = lazy { System.loadLibrary("dizzy_wayland") }
 
@@ -42,7 +59,7 @@ internal object WaylandPreview {
         target: AtomicReference<Surface?>, firefox: Boolean, desktopArgs: List<String>?,
         cacheDir: File, profileId: String,
         manager: DebianRuntimeManager,
-        inputs: Channel<BrowserInput>,
+        inputs: ClientInputs,
         viewport: java.util.concurrent.atomic.AtomicReference<BrowserInput>,
         popupVisible: java.util.concurrent.atomic.AtomicBoolean,
         frames: FrameMeter,
@@ -100,6 +117,8 @@ internal object WaylandPreview {
                             if (event <= 1) {
                                 popupVisible.set(result and 256 != 0)
                                 frames.gles = result and 512 != 0
+                                val mapped = result ushr 10
+                                if (mapped > 0) frames.recordClient(System.nanoTime(), mapped)
                             }
                             if (event == 5) onCopy(takeText(handle).orEmpty()) else if (event > 1) {
                                 // wineboot destroys its progress dialog before the application maps.
@@ -215,6 +234,8 @@ internal object WaylandPreview {
                             true
                         } == true) { "Wayland frame timed out" }
                         if (browser) manager.firefoxPresented(profileId)
+                        val fd = inputFd(handle)
+                        if (fd >= 0) inputs.wakeWith { wakeInput(fd) }
                         onPresented()
                         var deferred: BrowserInput? = null
                         while (true) {
@@ -244,6 +265,7 @@ internal object WaylandPreview {
                         }
                     } finally {
                         // Closing the display disconnects the Linux client.
+                        inputs.wakeWith(null)
                         close(handle)
                         audio?.close()
                         if (firefox) client?.destroy()
@@ -293,5 +315,7 @@ internal object WaylandPreview {
     @JvmStatic private external fun output(handle: Long, surface: Surface?)
     @JvmStatic private external fun hasContent(handle: Long): Boolean
     @JvmStatic private external fun dispatch(handle: Long, kind: Int, tapX: Float, tapY: Float): Int
+    @JvmStatic private external fun inputFd(handle: Long): Int
+    @JvmStatic private external fun wakeInput(fd: Int)
     @JvmStatic private external fun close(handle: Long)
 }

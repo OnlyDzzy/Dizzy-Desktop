@@ -10,6 +10,9 @@ import dev.onlydzzy.dizzydesktop.runtime.DesktopBackend
 import dev.onlydzzy.dizzydesktop.runtime.SteamProgress
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.onlydzzy.dizzydesktop.R
@@ -19,6 +22,27 @@ import dev.onlydzzy.dizzydesktop.runtime.runtimeAccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+// Keep the Android surface and the Wayland viewport stable throughout the
+// gesture, even when the pointer pauses. Only the preview follows the corner.
+@Composable
+private fun Modifier.previewResize(task: DesktopTask): Modifier {
+    val size = remember(task) { ResizePreview() }
+    return layout { measurable, constraints ->
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val (width, height) = size.measure(w, h, task.resizing)
+        val child = measurable.measure(Constraints.fixed(width, height))
+        layout(w, h) {
+            if (width == w && height == h) child.place(0, 0)
+            else child.placeWithLayer(0, 0) {
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = w.toFloat() / width
+                scaleY = h.toFloat() / height
+            }
+        }
+    }
+}
 
 @Composable
 private fun StepRow(number: Int, active: Int, label: String) {
@@ -136,7 +160,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = androidx.compose.ui.Alignment.Center) {
                     val defaultError = stringResource(R.string.wayland_failed)
                     WaylandPreviewView(
-                        Modifier.fillMaxSize(), session = task.session, resolution = stack.resolution, active = active,
+                        Modifier.fillMaxSize().previewResize(task), session = task.session, resolution = stack.resolution, active = active,
                         firefox = firefox, russian = russian, desktopArgs = desktopArgs,
                         onWindowAction = { event ->
                             when (event) {

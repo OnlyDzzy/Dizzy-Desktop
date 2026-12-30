@@ -5,6 +5,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FrameMeterTest {
+    @Test fun clientCommitsAreIndependentOfAndroidUpdates() {
+        val meter = FrameMeter()
+        meter.recordClient(0, 3)
+        meter.recordClient(500_000_000, 2)
+        meter.record(500_000_001)
+        val stats = meter.sample(1_000_000_000)
+        assertEquals(2.5f, stats.clientFps, .01f)
+        assertEquals(.5f, stats.fps, .01f)
+        assertEquals(1f, meter.sample(2_000_000_000).clientFps, .01f)
+        assertEquals(0f, meter.sample(2_500_000_000).clientFps, .01f)
+        meter.recordClient(3_000_000_000, 1)
+        meter.reset()
+        assertEquals(0f, meter.sample(3_100_000_000).clientFps, .01f)
+    }
+
     @Test fun rollingWindowWrapAndIdle() {
         val meter = FrameMeter()
         for (i in 0..1500) meter.record(i * 20_000_000L)

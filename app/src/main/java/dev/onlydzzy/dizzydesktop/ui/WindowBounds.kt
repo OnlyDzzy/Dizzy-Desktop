@@ -3,6 +3,17 @@ package dev.onlydzzy.dizzydesktop.ui
 internal const val DockHeight = 54
 internal const val DockMargin = 8
 
+internal class ResizePreview {
+    private var last: Pair<Int, Int>? = null
+
+    fun measure(width: Int, height: Int, dragging: Boolean): Pair<Int, Int> {
+        if (dragging) last?.let { return it }
+        val size = width to height
+        if (width > 0 && height > 0) last = size
+        return size
+    }
+}
+
 internal fun windowAreaHeight(screen: Float, top: Float, maximized: Boolean): Float {
     val reserved = if (maximized) 0 else DockHeight + 2 * DockMargin
     return (screen - top - reserved).coerceAtLeast(1f)

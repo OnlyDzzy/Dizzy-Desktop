@@ -5,6 +5,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WindowStackTest {
+    @Test fun draggingKeepsTheOriginalSurfaceThroughPausesUntilRelease() {
+        val preview = ResizePreview()
+        val old = 1674 to 694
+        assertEquals(old, preview.measure(1674, 694, false))
+        repeat(40) { n -> assertEquals(old, preview.measure(1674 - 9*n, 694 - 3*n, true)) }
+        assertEquals(1314 to 574, preview.measure(1314, 574, false))
+        assertEquals(1314 to 574, preview.measure(2100, 960, true))
+        assertEquals(2400 to 1080, preview.measure(2400, 1080, false))
+    }
+
+    @Test fun resizeNeverScalesFromAnEmptyOrUnrelatedSurface() {
+        val preview = ResizePreview()
+        assertEquals(0 to 0, preview.measure(0, 0, false))
+        assertEquals(600 to 300, preview.measure(600, 300, true))
+        assertEquals(600 to 300, preview.measure(700, 500, true))
+        assertEquals(800 to 400, ResizePreview().measure(800, 400, true))
+    }
+
     @Test fun steamReusesTheSameSessionOnBothDisplaysEvenAfterDisconnect() {
         val phone = WindowStack()
         val monitor = WindowStack("monitor")

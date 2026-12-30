@@ -305,11 +305,11 @@ private fun thermalLabel(status: Int?) = when (status) {
 
 @Composable
 internal fun FrameOverlay(task: DesktopTask, modifier: Modifier) {
-    Box(modifier.glass(9).padding(vertical = 3.dp)) { FrameLine(task, false) }
+    Box(modifier.glass(9).padding(vertical = 3.dp)) { FrameLine(task, false, compare = true) }
 }
 
 @Composable
-private fun FrameLine(task: DesktopTask?, expanded: Boolean) {
+private fun FrameLine(task: DesktopTask?, expanded: Boolean, compare: Boolean = false) {
     val meter = task?.session?.takeIf { it.attached }?.frames
     var stats by remember(meter) { mutableStateOf(meter?.sample(System.nanoTime())) }
     LaunchedEffect(meter) {
@@ -321,8 +321,11 @@ private fun FrameLine(task: DesktopTask?, expanded: Boolean) {
     val value = stats
     val backend = if (meter?.gles == true) "GL" else "CPU"
     val line = if (value == null) "Нет активного окна Linux"
-        else if (value.fps == 0f) "$backend · 0 FPS · покой"
-        else "$backend  %.1f FPS".format(value.fps) + (value.meanMs?.let { " · %.1f мс".format(it) } ?: "")
+        else if (value.fps == 0f && value.clientFps == 0f) "$backend · 0 FPS · покой"
+        else {
+            val source = if (compare || expanded) "Linux %.1f → ".format(value.clientFps) else ""
+            source + "$backend  %.1f FPS".format(value.fps) + (value.meanMs?.let { " · %.1f мс".format(it) } ?: "")
+        }
     Text(line, Modifier.padding(horizontal = 10.dp), color = ice, fontSize = if (expanded) 16.sp else 11.sp, maxLines = 1)
     if (expanded && task != null && meter != null) {
         Text(task.name + " · за 2 с" + (value?.p95Ms?.let { " · P95 %.1f мс".format(it) } ?: ""),

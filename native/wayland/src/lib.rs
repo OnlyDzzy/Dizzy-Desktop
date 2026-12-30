@@ -2,7 +2,7 @@ use jni::objects::{JClass, JObject, JString};
 use jni::sys::jlong;
 use jni::JNIEnv;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::Arc;
@@ -28,6 +28,7 @@ impl ClientData for Connected {
 struct Session {
     display: Display<Compositor>,
     socket: ListeningSocket,
+    input: Option<OwnedFd>,
     compositor: Compositor,
 }
 
@@ -42,13 +43,19 @@ struct Compositor {
     window: Option<Window>,
     base: Option<Frame>,
     texture: damage::TextureDamage<wayland_server::backend::ObjectId>,
+    mapped_frames: u32,
     presented: bool,
     steam: bool,
-    resized_at: Option<std::time::Instant>,
+    resize_guard: Option<ResizeGuard>,
     started: std::time::Instant,
     desktop: desktop::Desktop,
     clipboard: clipboard::Clipboard,
     active: bool,
+}
+
+struct ResizeGuard {
+    started: std::time::Instant,
+    previous_white: usize,
 }
 
 impl Compositor {
@@ -99,6 +106,7 @@ impl Compositor {
             }
         }
         self.base = Some(frame);
+        self.mapped_frames = self.mapped_frames.saturating_add(1);
         self.desktop.focus(&surface, size.0, size.1);
     }
 
@@ -559,17 +567,21 @@ fn new_session(path: &Path) -> Result<Session, Box<dyn std::error::Error>> {
         .create_global::<Compositor, wl_shm::WlShm, _>(1, ());
     desktop::register(&display.handle());
     let socket = ListeningSocket::bind_absolute(path.to_owned())?;
+    // Keep the normal timeout if the kernel refuses an extra descriptor.
+    let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
     Ok(Session {
         display,
         socket,
+        input: (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) }),
         compositor: Compositor {
             window: None,
             base: None,
             texture: damage::TextureDamage::new(),
+            mapped_frames: 0,
             wine: path.with_file_name("wine-session").exists().then(Vec::new),
             presented: false,
             steam: path.with_file_name("steam-session").exists(),
-            resized_at: None,
+            resize_guard: None,
             started: std::time::Instant::now(),
             desktop: desktop::Desktop::default(),
             clipboard: Default::default(),
@@ -595,6 +607,25 @@ pub extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPreview_ope
             0
         }
     }
+}
+
+// Read the descriptor once on the dispatch thread. Android only writes to
+// eventfd, never dereferences Session while dispatch holds a mutable reference.
+#[no_mangle]
+pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPreview_inputFd(
+    _: JNIEnv, _: JClass, handle: jlong,
+) -> i32 {
+    let session = unsafe { &*(handle as *const Session) };
+    session.input.as_ref().map_or(-1, AsRawFd::as_raw_fd)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPreview_wakeInput(
+    _: JNIEnv, _: JClass, fd: i32,
+) {
+    // The channel is authoritative. A failed wake just leaves the 16 ms timeout.
+    let one = 1u64;
+    unsafe { libc::write(fd, (&one as *const u64).cast(), size_of::<u64>()) };
 }
 
 // Called only by the dispatch thread. Android may replace the output while
@@ -654,6 +685,11 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
                 events: libc::POLLIN,
                 revents: 0,
             },
+            libc::pollfd {
+                fd: session.input.as_ref().map_or(-1, AsRawFd::as_raw_fd),
+                events: libc::POLLIN,
+                revents: 0,
+            },
         ];
         if unsafe {
             libc::poll(
@@ -668,6 +704,11 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
                 return Err(error);
             }
         }
+        if descriptors[2].revents & libc::POLLIN != 0 {
+            // A single read consumes the accumulated wakeups, not the inputs.
+            let mut count = 0u64;
+            unsafe { libc::read(descriptors[2].fd, (&mut count as *mut u64).cast(), size_of::<u64>()) };
+        }
         while let Some(stream) = session.socket.accept()? {
             session
                 .display
@@ -677,7 +718,11 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
         if kind == -2 || kind == -3 {
             let c = &mut session.compositor;
             if c.steam && c.presented && c.desktop.output_size() != (tap_x as usize, tap_y as usize) {
-                c.resized_at = Some(std::time::Instant::now());
+                c.resize_guard = Some(ResizeGuard {
+                    started: std::time::Instant::now(),
+                    previous_white: c.base.as_ref().map_or(0, |frame|
+                        resize::sample(&frame.pixels, frame.width, frame.height).white),
+                });
             }
             session.compositor.active = kind == -2;
             session
@@ -706,10 +751,10 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
         let c = &mut session.compositor;
         if std::mem::take(&mut c.desktop.repaint) {
             if let Some(base) = &c.base {
-                if let Some(start) = c.resized_at {
-                    if start.elapsed().as_secs() >= 4 {
-                        c.resized_at = None;
-                    } else if resize::cleared(&base.pixels, base.width, base.height) {
+                if let Some(guard) = &c.resize_guard {
+                    if guard.started.elapsed().as_secs() >= 4 {
+                        c.resize_guard = None;
+                    } else if resize::sample(&base.pixels, base.width, base.height).hold(guard.previous_white) {
                         // Leave the previous TextureView buffer in place. Retry on the
                         // next dispatch even if no more commits arrive before timeout.
                         c.desktop.repaint = true;
@@ -754,7 +799,11 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
             .iter()
             .any(|p| !p.closed && p.frame.is_some());
         let gl = session.compositor.window.as_ref().is_some_and(|w| !w.2.is_null());
+        // Bits 0..9 carry the existing result and flags. Multiple client
+        // commits may be combined into one Android buffer in this dispatch.
+        let frames = std::mem::take(&mut session.compositor.mapped_frames).min(0x1f_ffff);
         session.compositor.presented as i32 | ((visible as i32) << 8) | ((gl as i32) << 9)
+            | ((frames as i32) << 10)
     }
 }
 

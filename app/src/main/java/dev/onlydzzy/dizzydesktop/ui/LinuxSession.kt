@@ -7,7 +7,6 @@ import android.view.Surface
 import dev.onlydzzy.dizzydesktop.LinuxService
 import dev.onlydzzy.dizzydesktop.runtime.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -20,7 +19,7 @@ internal class LinuxSession(private val profileId: String) {
     val frames = FrameMeter()
     var attached by androidx.compose.runtime.mutableStateOf(false)
         private set
-    val inputs = Channel<BrowserInput>(256)
+    val inputs = ClientInputs()
     val viewport = AtomicReference<BrowserInput>()
     val popupVisible = AtomicBoolean()
     private val target = AtomicReference<Surface?>()

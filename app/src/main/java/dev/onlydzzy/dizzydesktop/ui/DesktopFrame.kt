@@ -39,14 +39,23 @@ internal fun DesktopFrame(task: DesktopTask, stack: WindowStack, w: Float, scree
         "Files" -> "Файлы"
         else -> task.name
     }
-    fun Modifier.drag(resize: Boolean) = pointerInput(w,h,task.maximized) {
-        if (!task.maximized) detectDragGestures { event, delta ->
-            event.consume()
-            val old = task.frame(w,h)
-            val dx = delta.x / densityValue
-            val dy = delta.y / densityValue
-            task.bounds = if (resize) old.resize(dx,dy,w,h)
-                else old.copy(x=old.x+dx,y=old.y+dy).fit(w,h)
+    fun Modifier.drag(resize: Boolean) = pointerInput(task,w,h,task.maximized) {
+        if (task.maximized) return@pointerInput
+        try {
+            detectDragGestures(
+                onDragStart = { if (resize) task.resizing = true },
+                onDragEnd = { if (resize) task.resizing = false },
+                onDragCancel = { if (resize) task.resizing = false },
+            ) { event, delta ->
+                event.consume()
+                val old = task.frame(w,h)
+                val dx = delta.x / densityValue
+                val dy = delta.y / densityValue
+                task.bounds = if (resize) old.resize(dx,dy,w,h)
+                    else old.copy(x=old.x+dx,y=old.y+dy).fit(w,h)
+            }
+        } finally {
+            if (resize) task.resizing = false
         }
     }
     Box(Modifier.zIndex(stack.depth(task))

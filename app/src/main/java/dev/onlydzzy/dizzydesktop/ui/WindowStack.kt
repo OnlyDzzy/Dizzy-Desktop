@@ -14,6 +14,7 @@ internal class DesktopTask(val name: String, val args: List<String>?, val slot: 
     // Telegram, GIMP and the rest are controlled through their own header.
     var clientChrome by mutableStateOf(name == "Firefox ESR" || (args != null && !DesktopBackend.shellControls(args)))
     var bounds by mutableStateOf<WindowBounds?>(null)
+    var resizing by mutableStateOf(false)
     var maximized by mutableStateOf(false)
     var minimized by mutableStateOf(false)
 

@@ -2,6 +2,27 @@
 
 [Steam Linux](steam.md) · [Состояние](current.md)
 
+## Что применимо из Winlator · 31 декабря 2026
+
+В [старой открытой версии приложения](https://github.com/brunodev85/winlator/blob/11974b31982145358d14e25e6bec4174c99eb039/app/src/main/java/com/winlator/XServerDisplayActivity.java#L607-L634) режим Turnip выбирал Zink. При отключении DRI3 он задавал вывод через память. [DRI3](https://github.com/brunodev85/winlator/blob/11974b31982145358d14e25e6bec4174c99eb039/app/src/main/java/com/winlator/xserver/extensions/DRI3Extension.java#L134-L150) принимал дескриптор буфера, [Present](https://github.com/brunodev85/winlator/blob/11974b31982145358d14e25e6bec4174c99eb039/app/src/main/java/com/winlator/xserver/extensions/PresentExtension.java#L108-L151) копировал изображение в окно, [GPUImage](https://github.com/brunodev85/winlator/blob/11974b31982145358d14e25e6bec4174c99eb039/app/src/main/java/com/winlator/renderer/GPUImage.java) связывал Android HardwareBuffer и EGLImage. Этот срез предшествует [удалению старых исходников](https://github.com/brunodev85/winlator/commit/4baaef4506234f9d4e8d043ef16936b2c36cc0ac) и не описывает всю текущую реализацию.
+
+В [Winlator 10](https://github.com/brunodev85/winlator/releases/tag/v10.0.0) заявлен прямой вывод. В [Mesa Winlator 26.0.3](https://github.com/brunodev85/mesa3d-custom/blob/fa711f80c79a7fc04e5cc5438542b5c3692ddcba/turnip-26.0.3/src/vulkan/wsi/wsi_common_x11.c#L798-L879) есть пути Present и передачи через X11, в том числе без MIT-SHM. Прямой путь требует поддержки со стороны X-сервера. В Dizzy сервер XWayland и композитор Wayland с wl_shm. Для него выбран совместимый вариант `MESA_VK_WSI_DEBUG=sw` с проверкой реального устройства Vulkan, окна и пикселей. Между X11 и Android остаётся копирование.
+
+[Zink](https://docs.mesa3d.org/drivers/zink.html) переводит OpenGL в Vulkan. Для x86-64 проверяются парные библиотеки [FEX Vulkan](https://github.com/FEX-Emu/FEX/blob/main/ThunkLibs/libvulkan/Guest.cpp) той же версии, что и FEX. Приоритет гостевой библиотеки ограничивается процессами этой сессии.
+
+## Реализация в [0.1.60](https://github.com/OnlyDzzy/Dizzy-Desktop/releases/tag/v0.1.60)
+
+В «Настройках системы» → «Диагностика» добавлены два переключателя, выключенных по умолчанию. Изменения действуют после закрытия и нового запуска приложения. Отдельная настройка Firefox относится к его клиенту Wayland. Steam ARM64, Wine, Proton и игры не получают новых переменных окружения.
+
+1. [Подготовка](../app/src/main/java/dev/onlydzzy/dizzydesktop/runtime/DebianRuntimeManager.kt) проверяет KGSL, подключает существующий префикс GPU и берёт свежий тест из APK. [Xsession](../app/src/main/assets/xsession.sh) запускает его до оконного менеджера с тайм-аутом 25 с и дополнительными 2 с на остановку. XWayland и оконный менеджер сохраняют старое окружение.
+2. [Тест окна](../native/firefox/gpu-window.c) создаёт swapchain и проверяет два разных кадра через XGetImage в собственном окне. Для обычной сборки требуются Vulkan 1.1+, интегрированный Qualcomm Adreno и проверенный вывод. На ARM64 дополнительно нужны EGL, Zink и два кадра GLES. Если тест не пройден, используется CPU. Нативные приложения после успеха получают [окружение Vulkan и Zink](../app/src/main/assets/gpu-x11.sh). Конкретная программа может продолжить отрисовку на CPU.
+3. Для Steam Linux x86-64 тест требует гостевой символ FEX Vulkan. После успеха только [WebHelper](../app/src/main/assets/steam-x64-helper.sh) получает ANGLE Vulkan, приоритет гостевой libvulkan.so.1 и HostThunks. Обновлятор и сам Steam сохраняют прежний режим. После двух попыток WebHelper следующий старт в том же окне идёт на CPU. При провале запуска с GPU или тайм-ауте пустого окна до первого интерфейса есть один повтор с отключённым GPU. Параметры профиля и песочницы не переписываются.
+4. [Диагностика](../app/src/main/java/dev/onlydzzy/dizzydesktop/runtime/X11Graphics.kt) разделяет успех теста, запрос Vulkan и наблюдение драйвера. В фоновом потоке до десяти раз проверяет дерево процессов текущего WebHelper под UID Dizzy. Статус «WebHelper загрузил Turnip и открыл KGSL» требует обе библиотеки FEX Vulkan и libvulkan_freedreno.so в одном процессе с открытым /dev/kgsl-3d0. Если Android ограничит чтение /proc, подтверждения может не быть. Даже положительный результат не измеряет долю аппаратной растеризации или FPS.
+
+На одноразовой копии DizzySteam в сборке с -PdizzyTestLvp через FEX 2612.1 прошёл Vulkan X11, на ARM64 прошли Vulkan и EGL с Zink. При тесте настоящего Steam без входа подтвердились libvulkan-guest.so, libvulkan-host.so и libvulkan_lvp.so. В настройках «WebHelper загрузил Lavapipe · CPU». Окно заполнилось, после закрытия процессов FEX и XWayland не осталось. Эта проверка подтверждает загрузку драйвера. Скорость на Xiaomi и работа самого Turnip за пределами эмулятора остаются открытыми.
+
+## Исходное состояние 0.1.58
+
 В 0.1.58 тест Steam ARM64, переключатель графики и результат проверки доступны в «Настройки системы → Диагностика». При несовместимом ядре показывается причина. Обычный Steam Linux x86 запускается из дока через Steam.
 
 **30 декабря · проверка перед выпуском 0.1.58.** На DizzySteam нет пространств имён пользователей и процессов. Тест ARM64 теперь отсеивается до установки. На совместимом ядре защита CEF по-прежнему требует проверки. Не вводить данные и не сканировать QR. Ранние результаты с формой входа ниже относятся к предыдущей сборке.

@@ -3,6 +3,8 @@ package dev.onlydzzy.dizzydesktop.runtime
 import android.view.Surface
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -13,7 +15,7 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.Channel
 
-private class ArmGraphicsFailed : Exception()
+private class SteamGraphicsFailed : Exception()
 private class SteamInstalled : Exception()
 private class SteamHelperFailed : IllegalStateException("Steam Linux · не удалось запустить steamwebhelper")
 
@@ -83,6 +85,7 @@ internal object WaylandPreview {
                     val handle = open(File(directory, "wayland-0").absolutePath)
                     check(handle != 0L) { "Wayland unavailable" }
                     var client: Process? = null
+                    var x11Observer: Job? = null
                     var audio: LinuxAudio? = null
                     try {
                         if (!wine && (firefox || desktopArgs != null) && !DesktopBackend.shellControls(desktopArgs)) audio = manager.startAudio(directory)
@@ -91,6 +94,8 @@ internal object WaylandPreview {
                             size?.x?.toInt() ?: 1024, size?.y?.toInt() ?: 576, onStage, allowGpu)
                         else if (firefox) manager.launchFirefox(directory, profileId, allowGpu) else manager.launchWaylandClient(directory)
                         client = running
+                        val x11 = manager.x11Graphics(directory, steam)
+                        if (x11 != null) x11Observer = launch { x11.monitor(running) }
                         val wevError = AtomicReference("")
                         if (desktopArgs == DesktopBackend.wevArgs) launch {
                             val events = WevEvents()
@@ -154,13 +159,14 @@ internal object WaylandPreview {
                                 val label = if (stage == "browser" && !sandboxReady) "Проверяем песочницу CEF" else progress.label
                                 onStage(progress.copy(label = "$label · ${(now - steamStart) / 1000} с"))
                                 if (stage == "browser" && running.isAlive) {
-                                    val usingGpu = checkArmMode && !directory.resolve("arm-helper-cpu").isFile
+                                    val usingGpu = (checkArmMode && !directory.resolve("arm-helper-cpu").isFile) ||
+                                        x11?.helperUsingGpu() == true
                                     when (checkNotNull(startup).observe(now, sandboxReady,
                                         sandboxReady && hasContent(handle), usingGpu)) {
                                         SteamWindowStartup.State.WAITING -> Unit
                                         SteamWindowStartup.State.READY ->
                                             steamReady = sandbox?.checkSession(now, beforeReveal = true) ?: true
-                                        SteamWindowStartup.State.RETRY_CPU -> throw ArmGraphicsFailed()
+                                        SteamWindowStartup.State.RETRY_CPU -> throw SteamGraphicsFailed()
                                         SteamWindowStartup.State.TIMED_OUT ->
                                             error("WebHelper запустился, но интерфейс Steam не появился. Повторите запуск.")
                                     }
@@ -194,9 +200,13 @@ internal object WaylandPreview {
                                 // PRoot can exit cleanly even if its guest reported an error.
                                 if (arm && !steamReady && (running.exitValue() != 0 || directory.resolve("arm-error").isFile) &&
                                     directory.resolve("arm-gpu").isFile && directory.resolve("arm-helper").isFile) {
-                                    throw ArmGraphicsFailed()
+                                    throw SteamGraphicsFailed()
                                 }
                                 val failures = File(directory, "webhelper-failures")
+                                if (!steamReady && x11?.helperUsingGpu() == true &&
+                                    (running.exitValue() != 0 || failures.isFile || directory.resolve("steam-client-failed").isFile)) {
+                                    throw SteamGraphicsFailed()
+                                }
                                 if (failures.isFile && failures.readLines().size >= 3) throw SteamHelperFailed()
                             }
                             if ((wine || (steam && steamReady)) && exited && running.exitValue() == 0) {
@@ -220,6 +230,7 @@ internal object WaylandPreview {
                             desktopArgs == DesktopBackend.wevArgs -> 30_000L
                             browser && manager.startingGpu(profileId) -> 90_000L
                             firefox -> 180_000L
+                            x11 != null -> 40_000L
                             else -> 8_000L
                         }
                         check(withTimeoutOrNull(deadline) {
@@ -264,6 +275,7 @@ internal object WaylandPreview {
                             pump(input?.kind ?: -1, input?.x ?: 0f, input?.y ?: 0f)
                         }
                     } finally {
+                        x11Observer?.let { withContext(kotlinx.coroutines.NonCancellable) { it.cancelAndJoin() } }
                         // Closing the display disconnects the Linux client.
                         inputs.wakeWith(null)
                         close(handle)
@@ -289,14 +301,15 @@ internal object WaylandPreview {
                         onStage(SteamProgress("Обновление установлено · запускаем Steam"))
                         runSession(true)
                     }
-                } catch (_: ArmGraphicsFailed) {
+                } catch (_: SteamGraphicsFailed) {
                     currentCoroutineContext().ensureActive()
+                    if (!arm) manager.reportSteamGpuFailure()
                     onStage(SteamProgress("Сбой запуска с GPU · повторяем на CPU"))
                     runSession(false)
                 } catch (_: SteamHelperFailed) {
                     onStage(SteamProgress("Перезапускаем интерфейс Steam"))
                     kotlinx.coroutines.delay(3000)
-                    runSession(true)
+                    runSession(false)
                 } finally {
                     if (arm) armLock.unlock()
                     if (wine) wineLock.unlock()

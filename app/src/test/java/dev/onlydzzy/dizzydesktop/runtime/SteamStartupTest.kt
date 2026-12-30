@@ -29,6 +29,7 @@ class SteamStartupTest {
         }
         assertEquals(State.WAITING, emptyAfter(false, false, 90_000))
         assertEquals(State.TIMED_OUT, emptyAfter(false, false, 180_000))
+        assertEquals(State.RETRY_CPU, emptyAfter(false, true, 180_000))
         assertEquals(State.TIMED_OUT, emptyAfter(true, false, 90_000))
         assertEquals(State.RETRY_CPU, emptyAfter(true, true, 90_000))
     }

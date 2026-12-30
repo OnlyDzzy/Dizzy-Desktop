@@ -89,8 +89,8 @@ android {
         applicationId = "dev.onlydzzy.dizzydesktop"
         minSdk = 30
         targetSdk = 36
-        versionCode = 61
-        versionName = "0.1.59"
+        versionCode = 62
+        versionName = "0.1.60"
         buildConfigField("boolean", "TEST_LVP", providers.gradleProperty("dizzyTestLvp").isPresent.toString())
     }
 
@@ -173,9 +173,10 @@ val packageGpu by tasks.registering(Exec::class) {
     val testLvp = providers.gradleProperty("dizzyTestLvp").isPresent
     inputs.property("linker", linker)
     inputs.property("testLvp", testLvp)
-    inputs.files(source.resolve("gpu.py"), source.resolve("gpu.lock"), source.resolve("gpu-probe.c"))
+    inputs.files(source.resolve("gpu.py"), source.resolve("gpu.lock"), source.resolve("gpu-probe.c"),
+        source.resolve("gpu-window.c"))
     val archive = firefoxAssets.get().file("gpu.tgz").asFile
-    outputs.file(archive)
+    outputs.files(archive, archive.resolveSibling("gpu-window-arm64"), archive.resolveSibling("gpu-window-x64"))
     commandLine("python3", source.resolve("gpu.py"), rootProject.file(".tooling/fox/deb"), archive)
     if (testLvp) args("--test-lvp")
 }

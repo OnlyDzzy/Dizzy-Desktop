@@ -29,7 +29,7 @@ internal class SteamWindowStartup(private val arm: Boolean) {
         contentSince = if (hasContent) contentSince ?: now else null
         if (elapsed >= 10_000 && contentSince?.let { now - it >= 1_000 } == true) return State.READY
         if (elapsed < (if (arm) 90_000 else 180_000)) return State.WAITING
-        return if (arm && usingGpu) State.RETRY_CPU else State.TIMED_OUT
+        return if (usingGpu) State.RETRY_CPU else State.TIMED_OUT
     }
 }
 

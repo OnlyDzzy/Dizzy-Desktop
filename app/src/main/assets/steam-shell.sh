@@ -20,7 +20,7 @@ if [ "$#" = 2 ] && [ "$1" = -c ]; then
             lib="$base/ubuntu12_32/steam-runtime"
             export LD_LIBRARY_PATH="$base/steamrt64:/usr/lib/x86_64-linux-gnu:$base/ubuntu12_64:$lib/lib/x86_64-linux-gnu:$lib/usr/lib/x86_64-linux-gnu"
             export FEX_ENV=LD_PRELOAD=/tmp/steam-threads.so
-            /bin/dash -c "exec /tmp/usr/bin/FEX /home/dizzy/.local/share/Steam/steamrt64/steamwebhelper${2#"$prefix"} --disable-gpu --disable-dev-shm-usage --in-process-gpu --disable-smooth-scrolling --force-prefers-reduced-motion --no-proxy-server" 2>&1
+            /bin/dash -c "exec /tmp/steam-x64-helper /home/dizzy/.local/share/Steam/steamrt64/steamwebhelper${2#"$prefix"} --no-proxy-server" 2>&1
             rc=$?
             case "$rc" in 133|139|134) echo "$rc" >> /tmp/webhelper-failures;; esac
             exit "$rc"

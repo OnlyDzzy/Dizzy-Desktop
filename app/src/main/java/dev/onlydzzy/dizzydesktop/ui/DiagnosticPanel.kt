@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -11,7 +12,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
+import dev.onlydzzy.dizzydesktop.BuildConfig
 import dev.onlydzzy.dizzydesktop.R
 import dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeManager
 import dev.onlydzzy.dizzydesktop.runtime.DesktopBackend
@@ -59,11 +63,45 @@ internal fun DiagnosticPanel(stack: WindowStack, manager: DebianRuntimeManager, 
                 manager.testFex()
             }
             HorizontalDivider()
+            Text("Turnip для Adreno 8xx · эксперимент", style = MaterialTheme.typography.titleSmall)
+            Text("Закройте и снова запустите приложение. Если проверка вывода не пройдёт, оно запустится на CPU.",
+                style = MaterialTheme.typography.bodySmall)
+            X11GpuSwitch(graphics, "x64", "Steam Linux · Vulkan через FEX", enabled)
+            X11GpuSwitch(graphics, "arm64", "Приложения X11 · Vulkan и Zink", enabled)
+            Text("У Firefox отдельная настройка. Прохождение теста не гарантирует, что приложение использует GPU.",
+                style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
             SteamArmCheck(graphics, enabled) {
                 stack.open(DesktopLauncher.steamArmName, DesktopBackend.steamArm)
             }
         }
     }
+}
+
+@Composable
+private fun X11GpuSwitch(graphics: SharedPreferences, abi: String, label: String, enabled: Boolean) {
+    val key = "x11Gpu-$abi"
+    val statusKey = "x11Status-$abi"
+    var checked by remember(key) { mutableStateOf(graphics.getBoolean(key, BuildConfig.TEST_LVP)) }
+    var status by remember(key) { mutableStateOf(graphics.getString(statusKey, null)) }
+    DisposableEffect(graphics, key) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, changed ->
+            if (changed == key) checked = prefs.getBoolean(key, BuildConfig.TEST_LVP)
+            if (changed == statusKey) status = prefs.getString(statusKey, null)
+        }
+        graphics.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { graphics.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    Row(Modifier.toggleable(checked, enabled = enabled, role = Role.Switch) { value ->
+        graphics.edit {
+            putBoolean(key, value)
+            remove(statusKey)
+        }
+    }, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked, onCheckedChange = null, enabled = enabled)
+    }
+    if (checked) Text(status ?: "Проверка при следующем запуске", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

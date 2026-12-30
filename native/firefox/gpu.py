@@ -35,10 +35,23 @@ with tempfile.TemporaryDirectory(dir=cache) as tmp:
     libc=P(tmp)/'libc'
     unpack(fetch('0966fc3da1a26cc57647c68b5736f791b6e7eb498173a7993f63b6c89b4ed4f5',
         'pool/main/g/glibc/libc6_2.41-12+deb13u5_arm64.deb'),libc)
-    subprocess.run([os.environ['DIZZY_ANDROID_LINKER'],'-Os','-fPIE','-pie','-nostdlib','-fno-stack-protector',
-        '-Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1','-Wl,--allow-shlib-undefined',
+    linker=P(os.environ['DIZZY_ANDROID_LINKER'])
+    flags=['-Os','-fPIE','-pie','-nostdlib','-fno-stack-protector','-Wl,--allow-shlib-undefined']
+    subprocess.run([str(linker),*flags,
+        '-Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1',
         str(src/'gpu-probe.c'),str(lib/'libvulkan.so.1'),str(lib/'libEGL.so.1'),str(lib/'libGLESv2.so.2'),
         str(libc/arch/'libc.so.6'),'-o',str(root/'probe')],check=True)
+    # Keep the window probes outside the cached GPU prefix. Existing installs
+    # get the current probes without replacing a driver used by another app.
+    amd=P(tmp)/'amd'
+    unpack(fetch('b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf',
+        'pool/main/g/glibc/libc6_2.41-12+deb13u5_amd64.deb'),amd)
+    for abi,cc,loader,clib in [
+        ('arm64',linker,'/lib/ld-linux-aarch64.so.1',libc/arch/'libc.so.6'),
+        ('x64',linker.with_name('x86_64-linux-android30-clang'),'/lib64/ld-linux-x86-64.so.2',
+         amd/'usr/lib/x86_64-linux-gnu/libc.so.6')]:
+        subprocess.run([str(cc),*flags,'-Wall','-Werror','-Wl,--dynamic-linker='+loader,
+            str(src/'gpu-window.c'),str(clib),'-o',str(out.parent/('gpu-window-'+abi))],check=True)
     if '--test-lvp' in sys.argv:
         temp=P(tmp)/'lvp'
         unpack(fetch('b73e1b64f26d55c981339533f3eb64397fda4a8e86dd5593ed15e1c48711141d',

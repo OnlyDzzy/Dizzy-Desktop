@@ -1,6 +1,7 @@
 package dev.onlydzzy.dizzydesktop.runtime
 
 import android.content.Context
+import androidx.core.content.edit
 import dev.onlydzzy.dizzydesktop.BuildConfig
 import kotlinx.coroutines.sync.withLock
 import android.system.Os
@@ -584,6 +585,7 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                     }
                     val lookup = steamTool("steam-lsof")
                     val shell = steamTool("steam-shell")
+                    steamTool("steam-x64-helper")
                     mounts += listOf("-b", "${File(rootfs, "usr/bin/lsof")}:/usr/bin/dizzy-lsof", "-b", "$lookup:/usr/bin/lsof")
                     // Keep the real dash available for normal commands.
                     mounts += listOf("-b", "$shell:/usr/bin/sh!", "-b", "$shell:/bin/sh!")
@@ -639,6 +641,9 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
                 "Откройте каталог Debian и установите xwayland с компонентами запуска"
             }
             if (arm) prepareArmSession(directory, mounts, env, onStage, allowGpu)
+            if (!proton && !arm && !wine && allowGpu) {
+                prepareX11Graphics(directory, steam, mounts, env)
+            }
             val script = File(directory, "xsession.sh")
             context.assets.open("xsession.sh").use { input -> script.outputStream().use { input.copyTo(it) } }
             env += "DISPLAY=:" + java.security.SecureRandom().nextInt(50000).plus(1000)
@@ -660,6 +665,45 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     private val graphics = context.getSharedPreferences("graphics", Context.MODE_PRIVATE)
     private val gpuLib = "/opt/gpu/usr/lib/aarch64-linux-gnu"
     private val browserLibs = "/opt/dizzy/usr/lib/aarch64-linux-gnu:/opt/dizzy/usr/lib/firefox-esr:/opt/audio/usr/lib/aarch64-linux-gnu:/opt/audio/usr/lib/aarch64-linux-gnu/pulseaudio"
+
+    internal fun x11Graphics(directory: File, steam: Boolean): X11Graphics? {
+        val abi = if (steam) "x64" else "arm64"
+        if (!directory.resolve("gpu-window-$abi").isFile) return null
+        return X11Graphics(directory, steam, if (BuildConfig.TEST_LVP) "Lavapipe" else "Turnip",
+            driverLoaded = { steamVulkanLoaded(it, BuildConfig.TEST_LVP) }) {
+            graphics.edit { putString("x11Status-$abi", it) }
+        }
+    }
+
+    internal fun reportSteamGpuFailure() {
+        graphics.edit { putString("x11Status-x64", "CPU · не удалось запустить WebHelper с Vulkan") }
+    }
+
+    private fun prepareX11Graphics(directory: File, steam: Boolean,
+                                   mounts: MutableList<String>, env: MutableList<String>) {
+        val abi = if (steam) "x64" else "arm64"
+        val status = "x11Status-$abi"
+        if (!graphics.getBoolean("x11Gpu-$abi", BuildConfig.TEST_LVP)) return
+        if (!BuildConfig.TEST_LVP && !File("/dev/kgsl-3d0").exists()) {
+            graphics.edit { putString(status, "CPU · нет доступа к KGSL") }
+            return
+        }
+        try {
+            ensureGpuFiles()
+            for (name in listOf("gpu-x11.sh", "gpu-window-$abi")) {
+                val file = File(directory, name)
+                context.assets.open(name).use { src -> file.outputStream().use { src.copyTo(it) } }
+                check(file.setExecutable(true, true))
+            }
+            mounts += listOf("-b", "$gpuDir:/opt/gpu")
+            env += "DIZZY_X11_ABI=$abi"
+            env += "DIZZY_X11_DRIVER=" + if (BuildConfig.TEST_LVP) "software" else "turnip"
+            graphics.edit { putString(status, "Проверяем вывод Vulkan в X11") }
+        } catch (_: Exception) {
+            directory.resolve("gpu-window-$abi").delete()
+            graphics.edit { putString(status, "CPU · графические компоненты недоступны") }
+        }
+    }
 
     private fun ensureGpuFiles() = synchronized(gpuGate) {
         if (!gpuDir.isDirectory) {

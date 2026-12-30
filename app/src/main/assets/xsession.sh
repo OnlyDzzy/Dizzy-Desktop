@@ -34,6 +34,27 @@ until xdpyinfo >/dev/null 2>&1; do
     sleep .15
 done
 unset WAYLAND_DISPLAY
+if [ -n "${DIZZY_X11_DRIVER:-}" ]; then
+    test_window() (
+        set -eu
+        unset FEX_ENV LD_PRELOAD
+        if [ "$DIZZY_X11_ABI" = x64 ]; then
+            mkdir /tmp/guest-vk
+            ln -s /tmp/usr/share/fex-emu/GuestThunks/libvulkan-guest.so /tmp/guest-vk/libvulkan.so.1
+            export LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu
+            set -- /tmp/usr/bin/FEX /tmp/gpu-window-x64
+        else
+            set -- /tmp/gpu-window-arm64
+        fi
+        . /tmp/gpu-x11.sh
+        exec /usr/bin/timeout -k 2 25 "$@" "$DIZZY_X11_DRIVER"
+    )
+    if test_window >/tmp/gpu-window.log 2>&1; then
+        touch /tmp/gpu-window-ok
+    else
+        echo "$?" > /tmp/gpu-window-failed
+    fi
+fi
 matchbox-window-manager -use_titlebar no &
 wm=$!
 case "${1##*/}" in
@@ -114,7 +135,8 @@ case "$1" in
     *) exit 2 ;;
 esac
 export LD_LIBRARY_PATH="${1%/*}:$LD_LIBRARY_PATH"
-exec /tmp/usr/bin/FEX "$@" --disable-gpu --disable-dev-shm-usage --in-process-gpu --disable-smooth-scrolling --force-prefers-reduced-motion
+echo browser > /tmp/steam-stage
+exec /tmp/steam-x64-helper "$@"
 EOF
         chmod 700 /tmp/steam-runtime-launcher-service /tmp/_v2-entry-point
     else
@@ -136,8 +158,11 @@ EOF
         fi
         sleep 2
     done
-    wait "$client" || { tail -10 /tmp/app.log; exit 1; }
+    wait "$client" || { touch /tmp/steam-client-failed; tail -10 /tmp/app.log; exit 1; }
     exit 0
 fi
 echo "starting $1"
+if [ "${DIZZY_X11_ABI:-}" = arm64 ] && [ -f /tmp/gpu-window-ok ]; then
+    . /tmp/gpu-x11.sh
+fi
 "$@" > /tmp/app.log 2>&1 || { tail -25 /tmp/app.log; sleep 12; exit 1; }

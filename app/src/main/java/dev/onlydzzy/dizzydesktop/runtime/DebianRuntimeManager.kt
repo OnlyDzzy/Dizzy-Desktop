@@ -301,7 +301,10 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         }
         val log = File.createTempFile("apt-", ".log",context.cacheDir)
         try {
-            val process = commandBuilder(listOf("/usr/bin/env","LC_ALL=C","DEBIAN_FRONTEND=noninteractive") + command, mounts, "libfoxproot.so")
+            // Android's inherited TMPDIR is outside the guest. Package maintainer
+            // scripts (e.g. ca-certificates) must create files in the bound /tmp.
+            val process = commandBuilder(listOf("/usr/bin/env", "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive",
+                "TMPDIR=/tmp") + command, mounts, "libfoxproot.so")
                 .redirectOutput(log).start()
             if (!process.waitFor(15,TimeUnit.MINUTES)) {
                 process.destroyForcibly()
@@ -323,11 +326,20 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         } finally { log.delete() }
     }
 
+    private fun aptCandidates(names: List<String>): Map<String, String?> = buildMap {
+        require(names.all(DebianIndex::valid))
+        for (batch in names.chunked(2048)) {
+            val command = listOf("/usr/bin/apt-cache", "-o", "Acquire::GzipIndexes=false",
+                "-o", "Acquire::Languages=none", "policy", "--") + batch
+            putAll(AptPolicy.candidates(packageCommand(command, online = false)))
+        }
+    }
+
     suspend fun packageCatalog(refresh: Boolean = false) = withContext(Dispatchers.IO) {
         aptLock.withLock {
             ensureBackportsSource()
             if (refresh || indexes().none { it.name.contains("_dists_trixie_main_") } || indexes().none { it.name.contains("_dists_trixie-backports_") }) apt(listOf("update"))
-            DebianIndex.read(indexes(), DebianIndex.installed(rootfs))
+            DebianIndex.read(indexes(), DebianIndex.installed(rootfs), ::aptCandidates)
         }
     }
 
@@ -358,18 +370,19 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         return options + (extras + name).distinct()
     }
 
-    suspend fun previewInstall(name: String) = withContext(Dispatchers.IO) {
+    suspend fun previewInstall(item: DebianPackage) = withContext(Dispatchers.IO) {
         aptLock.withLock {
-            val plan = apt(listOf("--print-uris") + installOptions(name), false)
-            val download = plan.lineSequence().firstOrNull { it.startsWith("Need to get ") }
-                ?.removePrefix("Need to get ")?.substringBefore(" of archives") ?: "0 Б"
-            val space = plan.lineSequence().firstOrNull { it.startsWith("After this operation, ") }
-                ?.removePrefix("After this operation, ")?.substringBefore(" of ") ?: "—"
-            "Загрузка $download · На диске $space"
+            val name = item.id
+            val options = installOptions(name)
+            val installed = DebianIndex.installed(rootfs)[name]?.version
+            AptPolicy.checkSelection(name, item.version, aptCandidates(listOf(name))[name], installed)
+            if (installed == item.version) return@withLock null
+            AptPolicy.summary(apt(listOf("--print-uris") + options, false))
         }
     }
 
-    suspend fun installPackage(name: String, bootstrapSteam: Boolean = false, progress: (suspend (String) -> Unit)? = null) = withContext(Dispatchers.IO) {
+    suspend fun installPackage(name: String, bootstrapSteam: Boolean = false, expectedVersion: String? = null,
+                               progress: (suspend (String) -> Unit)? = null) = withContext(Dispatchers.IO) {
         aptLock.withLock {
             ensureBackportsSource()
             if (indexes().isEmpty()) {
@@ -378,11 +391,18 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
             }
             progress?.invoke("Проверка зависимостей $name…")
             val options = installOptions(name)
-            progress?.invoke("Установка $name и зависимостей…")
             val previous = DebianIndex.installed(rootfs)[name]?.version
+            if (expectedVersion != null) {
+                // Another window may have refreshed APT or installed the package
+                // while the confirmation screen was open.
+                AptPolicy.checkSelection(name, expectedVersion, aptCandidates(listOf(name))[name], previous)
+                if (previous == expectedVersion) return@withLock
+            }
+            progress?.invoke("Установка $name и зависимостей…")
             apt(options)
             val actual = DebianIndex.installed(rootfs)[name]?.version
-            check(actual != null && (previous == null || DebianIndex.compare(actual, previous) > 0)) { "Установка не подтверждена dpkg" }
+            check(actual != null && (expectedVersion == null || actual == expectedVersion) &&
+                (previous == null || DebianIndex.compare(actual, previous) >= 0)) { "Установка не подтверждена dpkg" }
         }
     }
 
@@ -397,6 +417,13 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
     }
 
     private val files = ProfileStorage(userHome)
+
+    internal val gameTransfers = GameTransfers(File(context.noBackupFilesDir, "installer-transfers"), runtimeAccess) { staged ->
+        withProfileFiles {
+            coroutineContext.ensureActive()
+            it.publishInstaller(staged)
+        }
+    }
 
     internal suspend fun <T> withProfileFiles(action: suspend (ProfileStorage) -> T): T =
         withContext(Dispatchers.IO) {
@@ -474,6 +501,8 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         val mounts = mutableListOf<String>()
         val steam = args == DesktopBackend.steamLinux
         val arm = args == DesktopBackend.steamArm
+        // Restored windows can bypass the launcher. Check before installing X11 packages.
+        if (arm) steamArmStartupError()?.let { error(it) }
         val proton = DesktopBackend.isProton(args)
         if (proton) {
             val parts = args.last().removePrefix(WINE_HOME).split('/')
@@ -645,8 +674,6 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 
     private suspend fun prepareArmSession(directory: File, mounts: MutableList<String>, env: MutableList<String>,
         report: (SteamProgress) -> Unit, allowGpu: Boolean) {
-        val pages = Os.sysconf(android.system.OsConstants._SC_PAGESIZE)
-        check(pages == 4096L) { "Размер страницы $pages байт. Для этого клиента Valve нужны страницы 4096 байт. Выберите Steam Linux." }
         val home = armHome
         check(home.isDirectory || home.mkdirs())
         bindNetwork(directory, mounts)
@@ -850,38 +877,30 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
         ), "libfoxproot.so")
     }
 
-    @Synchronized
-    internal fun launchFirefox(directory: File, profileId: String, allowGpu: Boolean): Process {
+    internal suspend fun launchFirefox(directory: File, profileId: String, allowGpu: Boolean): Process {
         File(directory, "shm").mkdir()
         ensureProfile()
         File(directory, "profile").mkdir()
         require(profileId == "phone" || profileId == "monitor")
         val profile = File(context.noBackupFilesDir, "firefox/$profileId")
         check(profile.isDirectory || profile.mkdirs()) { "Не удалось создать профиль Firefox" }
-        val marker = File(firefoxDir, ".installed")
-        val revision = "153.5.1-1"
-        if (!marker.exists() || marker.readText() != revision) {
-            val partial = File(firefoxDir.parentFile, "firefox.partial")
-            deleteTreeNoFollow(partial)
-            try {
-                context.assets.open("firefox.tgz").use { extractStream(it, partial) }
-                for (command in listOf(
-                    listOf("/opt/dizzy/usr/bin/update-mime-database", "/opt/dizzy/usr/share/mime"),
-                    listOf("/opt/dizzy/usr/bin/glib-compile-schemas", "/opt/dizzy/usr/share/glib-2.0/schemas"),
-                )) {
-                    val process = firefoxCommand(directory, partial, command).redirectOutput(File(directory, "setup.log")).start()
-                    if (!process.waitFor(180, TimeUnit.SECONDS)) {
-                        process.destroyForcibly()
-                        process.waitFor(3, TimeUnit.SECONDS)
-                        error("Firefox: превышено время подготовки " + command.first().substringAfterLast('/'))
-                    }
-                    check(!process.isAlive && process.exitValue() == 0) { "Firefox: " + File(directory, "setup.log").readText().take(500) }
+        environmentFiles.ensureFirefox("153.5.1-1") { partial ->
+            context.assets.open("firefox.tgz").use { extractStream(it, partial) }
+            for (command in listOf(
+                listOf("/opt/dizzy/usr/bin/update-mime-database", "/opt/dizzy/usr/share/mime"),
+                listOf("/opt/dizzy/usr/bin/glib-compile-schemas", "/opt/dizzy/usr/share/glib-2.0/schemas"),
+            )) {
+                coroutineContext.ensureActive()
+                val process = firefoxCommand(directory, partial, command).redirectOutput(File(directory, "setup.log")).start()
+                if (!process.waitFor(180, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    process.waitFor(3, TimeUnit.SECONDS)
+                    error("Firefox: превышено время подготовки " + command.first().substringAfterLast('/'))
                 }
-                File(partial, ".installed").writeText(revision)
-                deleteTreeNoFollow(firefoxDir)
-                check(partial.renameTo(firefoxDir))
-            } finally { deleteTreeNoFollow(partial) }
+                check(!process.isAlive && process.exitValue() == 0) { "Firefox: " + File(directory, "setup.log").readText().take(500) }
+            }
         }
+        coroutineContext.ensureActive()
         val fonts = File(firefoxDir, "usr/share/fonts").absolutePath
         val useGpu = allowGpu && prepareGpu(directory, profileId)
         File(profile, "fontconfig-cache").mkdirs()

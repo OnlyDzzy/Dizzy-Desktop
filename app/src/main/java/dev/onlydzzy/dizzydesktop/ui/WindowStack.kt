@@ -1,6 +1,7 @@
 package dev.onlydzzy.dizzydesktop.ui
 
 import androidx.compose.runtime.*
+import dev.onlydzzy.dizzydesktop.runtime.DesktopBackend
 import dev.onlydzzy.dizzydesktop.runtime.ProfileExtras
 import dev.onlydzzy.dizzydesktop.runtime.ScreenOptions
 import dev.onlydzzy.dizzydesktop.runtime.runtimeAccess
@@ -11,7 +12,7 @@ internal class DesktopTask(val name: String, val args: List<String>?, val slot: 
     // Desktop applications own their title bar and window controls. Firefox
     // already uses this path, and X11 applications need the same behaviour so
     // Telegram, GIMP and the rest are controlled through their own header.
-    var clientChrome by mutableStateOf(name == "Firefox ESR" || (args != null && !dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.shellControls(args)))
+    var clientChrome by mutableStateOf(name == "Firefox ESR" || (args != null && !DesktopBackend.shellControls(args)))
     var bounds by mutableStateOf<WindowBounds?>(null)
     var maximized by mutableStateOf(false)
     var minimized by mutableStateOf(false)
@@ -93,19 +94,31 @@ internal class WindowStack(
     }
 
     fun restore(task: DesktopTask) {
+        if (task.args == DesktopBackend.steamLinux && (steamLinux != null || peer?.steamLinux != null)) return
         tasks.add(task)
         order.add(task)
     }
 
     fun depth(task: DesktopTask) = order.indexOf(task).toFloat()
 
+    private val steamLinux get() = tasks.firstOrNull { it.args == DesktopBackend.steamLinux }
+    val steamLinuxAction get() = when {
+        steamLinux != null -> "Показать Steam Linux"
+        peer?.steamLinux != null -> "Перенести Steam Linux сюда"
+        else -> "Steam Linux"
+    }
+
     fun open(name: String, args: List<String>?) {
         if (runtimeAccess.busy.value != null) return
-        // A transferred browser keeps its profile. Never open that profile twice.
         val other = peer
+        if (args == DesktopBackend.steamLinux) {
+            steamLinux?.let { raise(it); return }
+            other?.steamLinux?.let { other.move(it, this); return }
+        }
+        // A transferred browser keeps its profile. Never open that profile twice.
         val profile = if (name == "Firefox ESR" && other != null &&
             other.tasks.any { it.name == name && it.profileId == profileId }) other.profileId else profileId
-        val task = tasks.find { it.name == name && (!dev.onlydzzy.dizzydesktop.runtime.DesktopBackend.isWine(args) || it.args == args) } ?: DesktopTask(name,args,tasks.size,profile).also {
+        val task = tasks.find { it.name == name && (!DesktopBackend.isWine(args) || it.args == args) } ?: DesktopTask(name,args,tasks.size,profile).also {
             it.space = space
             tasks.add(it)
             if (name == "Firefox ESR") browserChanged(true)

@@ -19,7 +19,6 @@ import dev.onlydzzy.dizzydesktop.runtime.runtimeAccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.compose.ui.text.style.TextOverflow
 
 @Composable
 private fun StepRow(number: Int, active: Int, label: String) {
@@ -34,7 +33,14 @@ private fun StepRow(number: Int, active: Int, label: String) {
 @Composable
 internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: List<String>?, russian: Boolean, toggleLayout: () -> Unit, active: Boolean, manager: DebianRuntimeManager, launchApp: (String) -> Unit, exclusive: Boolean, task: DesktopTask, stack: WindowStack, updateApps: (Map<String,List<String>>) -> Unit) {
     if (initial == "Files" || initial == "Steam") {
-        ProfileBrowser(manager, initial == "Steam", active) { args -> stack.open(if (args == DesktopBackend.steamArm) "Steam ARM64" else if (args == DesktopBackend.steamLinux) "Steam Linux" else if (DesktopBackend.isProton(args)) args.last().substringAfterLast('/') + " · Proton" else args.last().substringAfterLast('/') + " · Wine", args) }
+        ProfileBrowser(manager, initial == "Steam", active, stack.steamLinuxAction) { args ->
+            val name = when {
+                args == DesktopBackend.steamLinux -> "Steam Linux"
+                DesktopBackend.isProton(args) -> args.last().substringAfterLast('/') + " · Proton"
+                else -> args.last().substringAfterLast('/') + " · Wine"
+            }
+            stack.open(name, args)
+        }
         return
     }
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -45,8 +51,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
-    var commandOutput by remember { mutableStateOf<String?>(null) }
-    var waylandOpen by remember { mutableStateOf(manager.installed() && initial !in listOf("Debian", "Files", "Terminal")) }
+    var waylandOpen by remember { mutableStateOf(manager.installed() && initial != "Debian") }
     val firefox = initial != "Links"
     var installStep by remember { mutableIntStateOf(if (manager.installed()) 3 else 1) }
     var installMessage by remember { mutableStateOf<String?>(null) }
@@ -58,7 +63,7 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
     var showCatalog by remember { mutableStateOf(false) }
     var refreshApps by remember { mutableIntStateOf(0) }
     LaunchedEffect(operation, refreshApps, showCatalog) {
-        if (initial in listOf("Debian", "Terminal") && operation == null && !showCatalog) {
+        if (initial == "Debian" && operation == null && !showCatalog) {
             status = withContext(kotlinx.coroutines.Dispatchers.IO) { manager.status() }
         }
     }
@@ -87,7 +92,6 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                 scope.launch {
                     try {
                         manager.remove()
-                        commandOutput = null
                         showApps = false
                         apps = emptyList()
                         updateApps(emptyMap())
@@ -236,16 +240,6 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                         onClick = { confirmRemove = true }) {
                         Text(if (status.cleanupPending) "Завершить удаление" else stringResource(R.string.debian_remove))
                     }
-                    OutlinedButton(enabled = !busy && status.installed, onClick = {
-                        busy = true
-                        error = null
-                        scope.launch {
-                            try { commandOutput = manager.runCommand(listOf("uname", "-a")) }
-                            catch (cancelled: CancellationException) { throw cancelled }
-                            catch (failure: Exception) { error = failure.message ?: "Linux command failed" }
-                            finally { busy = false }
-                        }
-                    }) { Text(stringResource(R.string.debian_check)) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(enabled = !busy && status.installed, onClick = {
@@ -254,10 +248,6 @@ internal fun RuntimeWindow(modifier: Modifier, initial: String, desktopArgs: Lis
                     OutlinedButton(enabled = !busy && status.installed, onClick = {
                         launchApp("Links")
                     }) { Text(stringResource(R.string.wayland_start)) }
-                }
-                commandOutput?.let {
-                    Text(stringResource(R.string.debian_command_result), style = MaterialTheme.typography.labelLarge)
-                    Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

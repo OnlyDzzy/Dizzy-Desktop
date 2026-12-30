@@ -1,6 +1,7 @@
 package dev.onlydzzy.dizzydesktop.runtime
 
 import java.io.*
+import java.nio.file.Files
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -11,6 +12,48 @@ class ProfileExtrasTest {
     private val phone = ScreenOptions(true, false, false, true, 2, 100, 125)
     private val extras = ProfileExtras(phone, phone.copy(space = 3), listOf("galculator"))
     private val password = "test password".toCharArray()
+
+    @Test fun v2TransfersGameSavesToANewProfileButLeavesExternalGameDataAlone() {
+        val source = temp.newFolder("source")
+        val target = temp.newFolder("target")
+        val home = "files/linux/profile/home/dizzy"
+        fun archive(root: File) = ProfileArchive(root.resolve(home), root.resolve("no_backup/firefox"))
+        fun File.put(path: String, data: String) = resolve(path).apply {
+            parentFile!!.mkdirs()
+            writeText(data)
+        }
+        val included = listOf(
+            "$home/.dizzy-profile", "$home/Games/Игра/saves/slot 1.sav", "$home/.local/share/game/save",
+            "$home/.local/share/Steam/userdata/1/2/remote/save", "no_backup/firefox/phone/prefs.js",
+            "no_backup/firefox/monitor/prefs.js"
+        )
+        val external = listOf(
+            "files/linux/wine-prefix/user.reg", "files/linux/wine-games-v2/drive_c/game/save",
+            "files/linux/proton/game/pfx/drive_c/game/save", "no_backup/steam-arm64/save"
+        )
+        included.forEach { source.put(it, "source $it") }
+        external.forEach { source.put(it, "outside") }
+        source.put("$home/.cache/game/save", "cache")
+        Files.createSymbolicLink(source.resolve("$home/Games/link").toPath(), source.resolve(external[1]).toPath())
+        val out = ByteArrayOutputStream()
+        assertEquals(included.size, archive(source).write(out, password, extras) {})
+        val bytes = out.toByteArray()
+        // DebianRuntimeManager prepares a fresh home before opening the archive.
+        target.put("$home/.dizzy-profile", "fresh")
+        val destination = archive(target)
+        assertEquals(included.size, destination.restore(bytes.inputStream(), password) {})
+        included.forEach { assertEquals("source $it", target.resolve(it).readText()) }
+        external.forEach { assertFalse(target.resolve(it).exists()) }
+        assertFalse(target.resolve("$home/.cache").exists())
+        assertFalse(Files.isSymbolicLink(target.resolve("$home/Games/link").toPath()))
+        assertEquals(extras, destination.pendingSettings())
+
+        external.forEach { target.put(it, "local") }
+        val newer = target.put("$home/Games/new.sav", "newer")
+        destination.restore(bytes.inputStream(), password) {}
+        assertFalse(newer.exists())
+        external.forEach { assertEquals("local", target.resolve(it).readText()) }
+    }
 
     @Test fun onlySuccessfulRestoresInvalidateSteamToolsForBothArchiveVersions() {
         val home = temp.newFolder("dizzy")

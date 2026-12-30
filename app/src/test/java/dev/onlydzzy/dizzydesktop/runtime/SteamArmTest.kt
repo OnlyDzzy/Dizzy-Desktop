@@ -12,6 +12,20 @@ import org.junit.rules.TemporaryFolder
 class SteamArmTest {
     @get:Rule val folder = TemporaryFolder()
 
+    @Test fun onlyFourKiBPagesAllowArmBootstrap() {
+        assertNull(steamArmStartupError(4096) { false })
+        val incompatible = checkNotNull(steamArmStartupError(16384) { error("Unexpected probe") })
+        assertTrue("16384" in incompatible && "Steam Linux" in incompatible)
+        assertNotNull(steamArmStartupError(-1) { error("Unexpected probe") })
+    }
+
+    @Test fun missingNamespaceSupportBlocksArm() {
+        for (entry in listOf("uid_map", "ns/user", "ns/pid")) {
+            val reason = checkNotNull(steamArmStartupError(4096) { it == entry })
+            assertTrue("CEF" in reason && "Steam Linux" in reason)
+        }
+    }
+
     @Test fun armIsIndependentOfFex() {
         assertTrue(DesktopBackend.isSteam(DesktopBackend.steamArm))
         assertTrue(DesktopBackend.shellControls(DesktopBackend.steamArm))

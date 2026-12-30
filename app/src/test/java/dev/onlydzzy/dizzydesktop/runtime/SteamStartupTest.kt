@@ -1,10 +1,44 @@
 package dev.onlydzzy.dizzydesktop.runtime
 
+import dev.onlydzzy.dizzydesktop.runtime.SteamWindowStartup.State
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SteamStartupTest {
     @get:org.junit.Rule val tmp = org.junit.rules.TemporaryFolder()
+
+    @Test fun startupNeedsStableContentAndWaitsForEarlyRestarts() {
+        for (arm in listOf(false, true)) {
+            val startup = SteamWindowStartup(arm)
+            fun sample(time: Long, content: Boolean) = startup.observe(time, true, content, false)
+            assertEquals(State.WAITING, sample(0, true))
+            assertEquals(State.WAITING, sample(9_000, true))
+            assertEquals(State.WAITING, sample(10_000, false))
+            assertEquals(State.WAITING, sample(11_000, true))
+            assertEquals(State.WAITING, sample(12_000, false))
+            assertEquals(State.WAITING, sample(40_000, true))
+            assertEquals(State.READY, sample(41_000, true))
+        }
+    }
+
+    @Test fun timeoutNeverShowsAnEmptyFrameAndOnlyGpuMayRetryOnCpu() {
+        fun emptyAfter(arm: Boolean, gpu: Boolean, elapsed: Long): State {
+            val startup = SteamWindowStartup(arm)
+            startup.observe(100_000, true, false, gpu)
+            return startup.observe(100_000 + elapsed, true, false, gpu)
+        }
+        assertEquals(State.WAITING, emptyAfter(false, false, 90_000))
+        assertEquals(State.TIMED_OUT, emptyAfter(false, false, 180_000))
+        assertEquals(State.TIMED_OUT, emptyAfter(true, false, 90_000))
+        assertEquals(State.RETRY_CPU, emptyAfter(true, true, 90_000))
+    }
+
+    @Test fun unverifiedHelperCannotShowContentOrTriggerGraphicsRetry() {
+        val startup = SteamWindowStartup(arm = true)
+        assertEquals(State.WAITING, startup.observe(0, false, true, true))
+        assertEquals(State.WAITING, startup.observe(10_000, false, true, true))
+        assertEquals(State.WAITING, startup.observe(90_000, false, false, true))
+    }
 
     @Test fun packageProgressCountsVerifiedAndExtractedArchivesSeparately() {
         val events = mutableListOf<SteamProgress>()

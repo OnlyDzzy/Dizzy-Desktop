@@ -37,7 +37,6 @@ internal fun DesktopFrame(task: DesktopTask, stack: WindowStack, w: Float, scree
     val title = when(task.name) {
         "Устройство" -> "Настройки системы"
         "Files" -> "Файлы"
-        "Terminal" -> "Терминал"
         else -> task.name
     }
     fun Modifier.drag(resize: Boolean) = pointerInput(w,h,task.maximized) {

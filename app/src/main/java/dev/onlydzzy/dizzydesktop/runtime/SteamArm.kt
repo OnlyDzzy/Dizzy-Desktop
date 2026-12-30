@@ -1,9 +1,39 @@
 package dev.onlydzzy.dizzydesktop.runtime
 
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.util.zip.ZipInputStream
+
+private fun missingProcEntry(entry: String): Boolean = try {
+    Os.lstat("/proc/self/$entry")
+    false
+} catch (e: ErrnoException) {
+    // Android may deny listing ns/ even for the current process. Only ENOENT
+    // is evidence of an absent kernel feature, never EACCES or EPERM.
+    e.errno == OsConstants.ENOENT
+} catch (_: SecurityException) {
+    false
+}
+
+internal fun steamArmStartupError(
+    bytes: Long = Os.sysconf(OsConstants._SC_PAGESIZE),
+    missing: (String) -> Boolean = ::missingProcEntry,
+): String? {
+    if (bytes != 4096L) {
+        val size = if (bytes > 0) "Размер страницы памяти — $bytes байт." else "Размер страницы памяти неизвестен."
+        return "$size Steam ARM64 требует 4096 байт даже в режиме CPU. Выберите Steam Linux (x86)."
+    }
+    // PRoot has no privileged setuid helper. uid_map is also conditional on
+    // CONFIG_USER_NS and lives outside ns/. Never read its contents.
+    if (missing("uid_map") || missing("ns/user") || missing("ns/pid")) {
+        return "Steam ARM64 недоступен. Для песочницы CEF нужны пространства имён пользователей и процессов. Выберите Steam Linux (x86)."
+    }
+    return null
+}
 
 internal data class ArmArchive(val name: String, val size: Long, val sha: String)
 
@@ -201,8 +231,9 @@ internal class ArmSandboxGuard(
     private var next = 0L
     private var verifiedPid: Int? = null
 
-    fun checkSession(now: Long, exited: Boolean = false): Boolean {
-        if (!exited && now < next) return verifiedPid != null
+    fun checkSession(now: Long, exited: Boolean = false, beforeReveal: Boolean = false): Boolean {
+        // A helper can be replaced during the normal five-second polling interval.
+        if (!exited && !beforeReveal && now < next) return verifiedPid != null
         next = now + if (verifiedPid == null) 1000 else 5000
         val unsafe = "Steam ARM64 остановлен. WebHelper отключил песочницу CEF. Не вводите данные аккаунта."
         val unverified = "Steam ARM64 остановлен. Не удалось подтвердить защиту CEF на этом устройстве."

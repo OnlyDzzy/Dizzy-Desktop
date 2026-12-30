@@ -120,15 +120,35 @@ internal object DebianIndex {
         parse(File(root,"var/lib/dpkg/status").reader(),true) { put(it.id,it) }
     }
 
-    fun read(indexes: List<File>, installed: Map<String,DebianPackage>): List<DebianPackage> {
+    fun read(indexes: List<File>, installed: Map<String,DebianPackage>,
+             candidates: (List<String>) -> Map<String, String?>): List<DebianPackage> {
         val packages = HashMap<String,DebianPackage>()
+        val alternatives = mutableMapOf<String, MutableList<DebianPackage>>()
         for (index in indexes) parse(index.reader(),false) { item ->
-            val old = packages[item.id]
-            if (old == null || compare(item.version,old.version) > 0) packages[item.id] = item
+            val first = packages.putIfAbsent(item.id, item)
+            if (first != null && item.version != first.version) {
+                alternatives.getOrPut(item.id) { mutableListOf(first) }.add(item)
+            }
         }
         check(packages.isNotEmpty()) { "Индекс Debian пуст. Нажмите «Обновить»." }
+        // Keep the description and installed size of the selected version.
+        // Do not spawn a separate PRoot for every row in the catalog.
         for ((id, local) in installed) {
-            packages[id] = packages[id]?.copy(installed=local.version,protected=local.protected) ?: local
+            val indexed = packages[id] ?: continue
+            if (indexed.version != local.version) alternatives.getOrPut(id) { mutableListOf(indexed) }
+        }
+        if (alternatives.isNotEmpty()) {
+            val policy = candidates(alternatives.keys.toList())
+            for ((id, versions) in alternatives) {
+                check(id in policy) { "Не удалось определить версию $id в APT. Обновите каталог." }
+                val selected = versions.firstOrNull { it.version == policy[id] }
+                if (selected == null) packages.remove(id) else packages[id] = selected
+            }
+        }
+        for ((id, local) in installed) {
+            val selected = packages[id]
+            packages[id] = if (selected == null || compare(selected.version, local.version) < 0) local
+                else selected.copy(installed=local.version,protected=local.protected)
         }
         val featured = listOf("firefox-esr","telegram-desktop","gnome-system-monitor","galculator","gimp","vlc","libreoffice")
         val sorted = packages.values.sortedBy { it.id }.toMutableList()

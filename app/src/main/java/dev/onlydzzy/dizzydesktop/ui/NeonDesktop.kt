@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import dev.onlydzzy.dizzydesktop.runtime.DesktopBackend
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.Modifier
@@ -122,8 +121,6 @@ internal fun NeonDock(active: String, running: List<String>, space: Int, overvie
         }
         return
     }
-    val names = listOf("Terminal","Files","Firefox ESR","Debian","Устройство","Steam","Команды")
-    val labels = listOf("Терминал","Файлы","Firefox ESR","Debian","Настройки системы","Steam","Команды")
     Row(modifier.glass(16).horizontalScroll(rememberScrollState()).padding(horizontal=14.dp)) {
         Box(Modifier.size(48.dp,DockHeight.dp).semantics { contentDescription = "Рабочие столы" }
             .clickable(onClick = manage), contentAlignment = Alignment.Center) {
@@ -131,17 +128,22 @@ internal fun NeonDock(active: String, running: List<String>, space: Int, overvie
             Text(space.toString(), Modifier.border(1.5.dp,tint,RoundedCornerShape(6.dp))
                 .padding(horizontal=10.dp, vertical=2.dp), color=tint,fontSize=16.sp)
         }
-        names.forEachIndexed { i,name ->
-            Box(Modifier.size(58.dp,DockHeight.dp).semantics { contentDescription=labels[i] }
+        DesktopLauncher.dock.forEach { shortcut ->
+            val name = shortcut.target
+            Box(Modifier.size(58.dp,DockHeight.dp).semantics { contentDescription=shortcut.label }
                 .clickable { launch(name) },contentAlignment=Alignment.Center) {
-                Box(if(i==0) Modifier.border(1.6.dp,ice,RoundedCornerShape(6.dp)).padding(horizontal=4.dp) else Modifier) {
-                    Glyph(listOf(0,1,2,3,4,11,5)[i],listOf(Color.White,pink,pink,lilac,ice,Color(0xff70cfff),lilac)[i],if(i==6) 25.dp else 29.dp)
+                val tint = when (name) {
+                    "Files", "Firefox ESR" -> pink
+                    "Устройство" -> ice
+                    "Steam" -> Color(0xff70cfff)
+                    else -> lilac
                 }
+                Glyph(shortcut.icon, tint, if (name == "Команды") 25.dp else 29.dp)
                 if(active==name || name in running)
                     Spacer(Modifier.align(Alignment.BottomCenter).offset(y=(-3).dp).size(19.dp,3.dp).background(if(active==name) ice else pink,RoundedCornerShape(2.dp)))
             }
         }
-        running.filterNot { it in names }.forEach { name ->
+        running.filterNot { name -> DesktopLauncher.dock.any { it.target == name } }.forEach { name ->
             var menu by remember(name) { mutableStateOf(false) }
             Box(Modifier.height(DockHeight.dp).widthIn(max=150.dp)
                 .combinedClickable(onClick = { launch(name) }, onLongClick = { menu = true })
@@ -171,16 +173,13 @@ internal fun NeonDock(active: String, running: List<String>, space: Int, overvie
 internal fun CommandPanel(query:String, edit:(String)->Unit, apps:Set<String>, launch:(String)->Unit,
                           close:()->Unit, modifier:Modifier) {
     var catalog by remember { mutableStateOf(false) }
-    val commands = listOf("Открыть терминал","Открыть файлы","Настройки системы","Запустить приложение","Запустить ARM64 игру","Игра x86-64 через FEX")
-    val targets = listOf("Terminal","Files","Устройство","Debian","Dizzy GPU Test Game","Dizzy x86-64 · FEX")
-    val icons = listOf(0,1,4,5,7,7)
-    val names = (listOf("Steam", DesktopBackend.wineName, DesktopBackend.orbitName, DesktopBackend.benchmarkName, DesktopBackend.wevName, "Firefox ESR", "Dizzy x86-64 · FEX", "Dizzy GPU Test Game", "Links", "Debian") + apps.sorted()).distinct()
+    val choices = remember(apps, catalog, query) { DesktopLauncher.choices(apps, catalog, query) }
     BoxWithConstraints(modifier.fillMaxWidth(.44f).heightIn(max=310.dp).glass(18)) {
         val compact = maxHeight < 310.dp
         Column {
             Row(Modifier.fillMaxWidth().background(Color(0x282e2049)).height(if(compact) 32.dp else 40.dp)
                 .padding(start=22.dp), verticalAlignment=Alignment.CenterVertically) {
-                Glyph(0,pink,26.dp)
+                Glyph(5,pink,26.dp)
                 Text(if(catalog) "Приложения" else "Команды",Modifier.weight(1f).padding(start=8.dp),color=lilac,fontSize=17.sp,maxLines=1)
                 listOf("−","×").forEach { label ->
                     Box(Modifier.width(36.dp).fillMaxHeight().clickable {
@@ -202,21 +201,18 @@ internal fun CommandPanel(query:String, edit:(String)->Unit, apps:Set<String>, l
                     }
                 }
                 Spacer(Modifier.height(if(compact) 4.dp else 12.dp))
-                val choices = (if(catalog) names else if(query.isBlank()) commands else commands+names)
-                    .filter { it.contains(query.trim(),true) }
                 LazyColumn {
-                    items(choices) { label ->
-                        val index = commands.indexOf(label)
-                        val selected = label==choices.first()
+                    items(choices) { item ->
+                        val selected = item == choices.first()
                         Row(Modifier.fillMaxWidth().height(if(compact) 28.dp else 32.dp)
                             .then(if(selected) Modifier.background(Color(0x554f174e),RoundedCornerShape(6.dp))
                             .border(1.dp,Color(0x99ec54c5),RoundedCornerShape(6.dp)) else Modifier)
                             .clickable {
-                                if(index==3) { catalog=true;edit("") }
-                                else launch(targets.getOrNull(index) ?: label)
+                                if (item === DesktopLauncher.catalog) { catalog=true;edit("") }
+                                else launch(item.target)
                             }.padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                            Glyph(icons.getOrNull(index) ?: 5,if(selected) pink else lilac,18.dp)
-                            Text(label,Modifier.weight(1f).padding(start=12.dp),color=lilac,fontSize=14.sp,maxLines=1)
+                            Glyph(item.icon,if(selected) pink else lilac,18.dp)
+                            Text(item.label,Modifier.weight(1f).padding(start=12.dp),color=lilac,fontSize=14.sp,maxLines=1)
                             Text(if(selected) "↵" else "→",color=lilac)
                         }
                     }
@@ -507,7 +503,6 @@ internal fun WorkspacePanel(stack: WindowStack, remote: Boolean, modifier: Modif
         if (task != null) {
             Text("Перенести · " + when (task.name) {
                 "Files" -> "Файлы"
-                "Terminal" -> "Терминал"
                 else -> task.name
             }, color = lilac, fontSize = 14.sp)
             Row(Modifier.horizontalScroll(rememberScrollState())) {

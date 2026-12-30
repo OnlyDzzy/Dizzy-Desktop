@@ -17,7 +17,6 @@ internal fun DisconnectedWindows(stack: WindowStack, onMoved: () -> Unit = {}) {
     for (task in monitor.ordered()) {
         val name = when (task.name) {
             "Files" -> "Файлы"
-            "Terminal" -> "Терминал"
             else -> task.name
         }
         val duplicate = stack.tasks.any { it.name == task.name }

@@ -12,6 +12,75 @@ import org.junit.rules.TemporaryFolder
 class RuntimeMaintenanceTest {
     @get:Rule val tmp = TemporaryFolder()
 
+    @Test fun bothDisplaysShareOneFirefoxUpgrade() = runBlocking {
+        val phone = DebianFiles(tmp.root, false)
+        val monitor = DebianFiles(tmp.root, false)
+        phone.firefox.mkdirs()
+        phone.firefox.resolve(".installed").writeText("old")
+        val finish = CompletableDeferred<Unit>()
+        val first = launch(start = CoroutineStart.UNDISPATCHED) {
+            phone.ensureFirefox("new") { partial ->
+                partial.mkdirs()
+                partial.resolve("browser").writeText("prepared")
+                finish.await()
+            }
+        }
+        val second = launch(start = CoroutineStart.UNDISPATCHED) {
+            monitor.ensureFirefox("new") { fail("Second display extracted Firefox again") }
+        }
+        assertFalse(second.isCompleted)
+        assertEquals("old", monitor.firefox.resolve(".installed").readText())
+        finish.complete(Unit)
+        joinAll(first, second)
+        assertEquals("new", monitor.firefox.resolve(".installed").readText())
+        assertEquals("prepared", monitor.firefox.resolve("browser").readText())
+        assertFalse(tmp.root.resolve("linux/firefox.partial").exists())
+    }
+
+    @Test fun interruptedUpgradeLeavesOldFirefoxAndAllowsAnotherDisplayToRetry() = runBlocking {
+        val files = DebianFiles(tmp.root, false)
+        files.ensureFirefox("old") { it.mkdirs() }
+        val cancelled = launch(start = CoroutineStart.UNDISPATCHED) {
+            files.ensureFirefox("new") {
+                it.mkdirs()
+                it.resolve("incomplete").createNewFile()
+                awaitCancellation()
+            }
+        }
+        cancelled.cancelAndJoin()
+        assertEquals("old", files.firefox.resolve(".installed").readText())
+        assertFalse(tmp.root.resolve("linux/firefox.partial").exists())
+        DebianFiles(tmp.root, false).ensureFirefox("new") { it.mkdirs() }
+        assertEquals("new", files.firefox.resolve(".installed").readText())
+    }
+
+    @Test fun reopeningSteamWaitsForCleanupWithoutBlockingOtherClients() = runBlocking {
+        val access = RuntimeAccess()
+        val cleanup = CompletableDeferred<Unit>()
+        val first = launch(start = CoroutineStart.UNDISPATCHED) {
+            access.client(DesktopBackend.steamLinux) {
+                try { awaitCancellation() }
+                finally { withContext(NonCancellable) { cleanup.await() } }
+            }
+        }
+        first.cancel()
+        val cancelled = launch(start = CoroutineStart.UNDISPATCHED) {
+            access.client(DesktopBackend.steamLinux) { fail("Closed window started a client") }
+        }
+        cancelled.cancelAndJoin()
+        var started = false
+        val next = launch(start = CoroutineStart.UNDISPATCHED) {
+            access.client(DesktopBackend.steamLinux) { started = true }
+        }
+        assertFalse(started)
+        access.client(DesktopBackend.steamArm) { assertFalse(started) }
+        access.client { assertFalse(started) }
+        cleanup.complete(Unit)
+        joinAll(first, next)
+        assertTrue(started)
+        access.exclusive("remove") { Unit }
+    }
+
     @Test fun cleanupNeverTraversesLinksEvenAfterReinstallation() {
         val files = DebianFiles(tmp.root, false)
         val home = tmp.newFolder("linux", "profile")

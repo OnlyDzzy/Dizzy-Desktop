@@ -19,6 +19,9 @@ import androidx.compose.ui.unit.dp
 import dev.onlydzzy.dizzydesktop.runtime.DebianRuntimeManager
 import kotlinx.coroutines.*
 
+private const val profileExclusions =
+    "Диск C и реестр Wine, данные совместимости Proton и профиль Steam ARM64 не входят в копию. Сохранения из этих папок не переносятся."
+
 @Composable
 internal fun ProfileBackupPanel(manager: DebianRuntimeManager, exclusive: Boolean, stack: WindowStack, changed: () -> Unit, exit: () -> Unit) {
     var password by remember { mutableStateOf("") }
@@ -49,7 +52,7 @@ internal fun ProfileBackupPanel(manager: DebianRuntimeManager, exclusive: Boolea
                     apps = extras.packages.isNotEmpty()
                 }
                 message = when {
-                    !restore -> "Копия сохранена · файлов $count · приложений ${extras?.packages?.size}"
+                    !restore -> "Копия сохранена · файлов $count · приложений в списке ${extras?.packages?.size}"
                     extras == null -> "Старая копия · восстановлен только домашний каталог"
                     else -> "Профиль восстановлен · файлов $count"
                 }
@@ -73,7 +76,7 @@ internal fun ProfileBackupPanel(manager: DebianRuntimeManager, exclusive: Boolea
         return
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(enabled = !busy, onClick = exit) { Text("Назад") }
             for (mode in listOf(false, true)) {
@@ -88,11 +91,18 @@ internal fun ProfileBackupPanel(manager: DebianRuntimeManager, exclusive: Boolea
         }
         if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.secondary)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        else if (!exclusive) {
+        else {
+            Text(
+                if (restoring) "V2 заменит домашнюю папку с Games, Firefox и настройки экранов. V1 — только домашнюю папку."
+                else "В копии V2 — домашняя папка с Games, оба профиля Firefox, настройки и список приложений.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(profileExclusions, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+        }
+        if (!busy && !exclusive) {
             Text("Закройте остальные окна на телефоне и мониторе, включая свёрнутые.")
             DisconnectedWindows(stack)
-        }
-        else {
+        } else if (!busy) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(password, { password = it }, Modifier.weight(1f), singleLine = true,
                     label = { Text("Пароль · от 10 знаков") }, visualTransformation = PasswordVisualTransformation(),
@@ -108,13 +118,22 @@ internal fun ProfileBackupPanel(manager: DebianRuntimeManager, exclusive: Boolea
                 else save.launch("Dizzy-${java.time.LocalDate.now()}.dizzy")
             }) { Text(if (restoring) "Выбрать копию" else "Сохранить в Android") }
             if (!restoring && repeat.isNotEmpty() && password != repeat) Text("Пароли не совпадают")
-            Text("Домашняя папка, Firefox обоих экранов, настройки и список приложений Debian. Копия содержит данные входа. Храните пароль отдельно.", style = MaterialTheme.typography.bodySmall)
+            Text(
+                if (restoring) "Используйте только свою копию. Приложения Debian устанавливаются отдельно."
+                else "В копии могут остаться история Firefox и данные входа. Храните пароль отдельно.",
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
     source?.let { uri ->
         AlertDialog(onDismissRequest = { source = null },
             title = { Text("Заменить профиль Debian?") },
-            text = { Text("Копия заменит домашнюю папку, профили Firefox и настройки экранов. Старые копии заменяют только домашнюю папку. Установка программ выполняется отдельно. Используйте только свою копию.") },
+            text = {
+                Text(
+                    "Текущая домашняя папка, включая Games, будет заменена. Более новые файлы и сохранения в ней пропадут. Копия V2 также заменит профили Firefox и настройки экранов.\n\n$profileExclusions",
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
             confirmButton = { TextButton(enabled = exclusive, onClick = {
                 source = null
                 transfer(uri, true)

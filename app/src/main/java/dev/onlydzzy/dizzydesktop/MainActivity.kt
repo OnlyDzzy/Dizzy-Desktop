@@ -74,14 +74,13 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
         old?.dismiss()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    private fun handleDesktopKey(event: KeyEvent): Boolean {
         val remote = mouseTarget
         if ((event.isAltPressed || event.isCtrlPressed) && event.keyCode == KeyEvent.KEYCODE_TAB) {
             if (event.action == KeyEvent.ACTION_DOWN) (if (remote == null) localSwitch else remote.switch)?.invoke(event.isShiftPressed)
             return true
         }
-        if (remote != null && !remote.editing && !event.isSystem && remote.sendKey(event)) return true
-        return super.dispatchKeyEvent(event)
+        return remote != null && !remote.editing && !event.isSystem && remote.sendKey(event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,6 +88,10 @@ class MainActivity : ComponentActivity(), DisplayManager.DisplayListener {
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
         container = object : FrameLayout(this) {
+            // Handle desktop shortcuts before the focused Compose or Linux view consumes Tab.
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+                handleDesktopKey(event) || super.dispatchKeyEvent(event)
+
             override fun dispatchCapturedPointerEvent(event: MotionEvent): Boolean =
                 mouseTarget?.mouse(event, captured = true) ?: super.dispatchCapturedPointerEvent(event)
         }

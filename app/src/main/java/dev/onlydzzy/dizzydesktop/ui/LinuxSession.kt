@@ -43,7 +43,7 @@ internal class LinuxSession(private val profileId: String) {
         LinuxService.acquire(context)
         job = CoroutineScope(Dispatchers.Main.immediate).launch {
             try {
-                runtimeAccess.client {
+                runtimeAccess.client(args) {
                     WaylandPreview.show(target, firefox, args, java.io.File(context.filesDir, "wayland-sessions"), profileId, manager, inputs, viewport,
                         popupVisible, frames, { text -> withContext(Dispatchers.Main) { observer?.copy?.invoke(text) } },
                         { event -> withContext(Dispatchers.Main) { observer?.action?.invoke(event) } },

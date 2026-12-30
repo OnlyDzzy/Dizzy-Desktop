@@ -3,11 +3,15 @@ package dev.onlydzzy.dizzydesktop.runtime
 import java.io.*
 import java.nio.file.*
 
+internal fun requireProfileName(name: String) {
+    require(name.isNotBlank() && !name.startsWith('.') && name.none { it in "/\\" || it.isISOControl() }) {
+        "Недопустимое имя файла"
+    }
+}
+
 internal class ProfileStorage(private val home: File) {
     private fun child(parent: File, name: String): File {
-        require(name.isNotBlank() && !name.startsWith('.') && name.none { it in "/\\" || it.isISOControl() }) {
-            "Недопустимое имя файла"
-        }
+        requireProfileName(name)
         val file = File(parent, name)
         require(!Files.isSymbolicLink(file.toPath())) { "Ссылки не поддерживаются" }
         return file
@@ -26,6 +30,31 @@ internal class ProfileStorage(private val home: File) {
             val dir = child(folder(parts.dropLast(1)), parts.last())
             check(dir.mkdir() || dir.isDirectory) { "Не удалось открыть диск G" }
         }
+    }
+
+    // Called with the profile lock held. Resolve the destination only after all
+    // streams have closed. The staging area and HOME are on the same volume.
+    fun publishInstaller(staged: File): InstallerLocation {
+        val source = staged.toPath()
+        val batch = Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS)
+        check(batch || Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) { "Установщик недоступен" }
+        games()
+        val parts = listOf("Games", "Installers")
+        val parent = folder(parts)
+        val names = (parent.list() ?: throw IOException("Не удалось прочитать папку установщиков"))
+            .mapTo(mutableSetOf()) { it.lowercase() }
+        val name = staged.name
+        val split = if (batch) name.length else name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        for (i in 0..999) {
+            val suffix = if (i == 0) "" else " (${if (batch) i + 1 else i})"
+            val candidate = name.take(split) + suffix + name.drop(split)
+            if (candidate.lowercase() in names) continue
+            val target = child(parent, candidate).toPath()
+            if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) continue
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE)
+            return InstallerLocation(if (batch) parts + candidate else parts, candidate)
+        }
+        throw IOException("Слишком много одноимённых установщиков")
     }
 
     suspend fun verifiedInstaller(parts: List<String>, name: String, fetch: suspend (File) -> Unit,
@@ -89,40 +118,4 @@ internal class ProfileStorage(private val home: File) {
             output.write(bytes, 0, n)
         }
     }
-}
-
-internal suspend fun ProfileStorage.downloadGame(url: String, progress: (Long, Long) -> Unit): String {
-    val uri = java.net.URI(url.trim())
-    require(uri.scheme.equals("https", true) && uri.host != null && uri.userInfo == null) {
-        "Вставьте прямую HTTPS-ссылку на EXE"
-    }
-    val name = uri.path.substringAfterLast('/')
-    require(name.endsWith(".exe", true) && ':' !in name && name.length <= 180) { "Нужна ссылка на файл .exe" }
-    val connection = uri.toURL().openConnection() as javax.net.ssl.HttpsURLConnection
-    try {
-        connection.connectTimeout = 15000
-        connection.readTimeout = 45000
-        check(connection.responseCode == 200) { "Сервер вернул HTTP ${connection.responseCode}" }
-        val expected = connection.contentLengthLong
-        val parts = listOf("Games", "Installers")
-        games()
-        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!
-        return connection.inputStream.buffered().use { input ->
-            input.mark(2)
-            require(input.read() == 77 && input.read() == 90) { "По ссылке нет Windows EXE" }
-            input.reset()
-            var bytes = 0L
-            val stream = object : FilterInputStream(input) {
-                override fun read(b: ByteArray, off: Int, len: Int): Int {
-                    val n = super.read(b, off, len)
-                    if (n > 0) {
-                        bytes += n
-                        progress(bytes, expected)
-                    } else if (n < 0 && expected >= 0) check(bytes == expected) { "Загрузка прервалась" }
-                    return n
-                }
-            }
-            save(parts, name, stream) { if (!job.isActive) throw kotlinx.coroutines.CancellationException() }
-        }
-    } finally { connection.disconnect() }
 }

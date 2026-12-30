@@ -30,7 +30,6 @@ import dev.onlydzzy.dizzydesktop.device.DeviceSnapshot
 import dev.onlydzzy.dizzydesktop.device.readDeviceSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.launch
 
 @Composable
 internal fun DizzyWorkspace(stack: WindowStack = remember { WindowStack() }, remote: Boolean = false, register: (((Boolean) -> Unit)?) -> Unit) {
@@ -100,14 +99,8 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                     fun launchItem(name: String) {
                         val target = if (name != "Устройство" && !manager.installed()) "Debian" else name
                         val args = when (target) {
-                            "Steam", "Firefox ESR" -> null
-                            DesktopBackend.benchmarkName -> null
-                            DesktopBackend.orbitName -> DesktopBackend.orbitArgs
-                            DesktopBackend.wineName -> DesktopBackend.wineArgs
-                            DesktopBackend.wevName -> DesktopBackend.wevArgs
-                            "Dizzy x86-64 · FEX" -> DesktopBackend.x86GameArgs
-                            "Dizzy GPU Test Game" -> DesktopBackend.gameArgs
-                            else -> apps[target]
+                            "Steam", "Firefox ESR", "Links", "Debian", "Устройство", "Files" -> null
+                            else -> apps[target] ?: return
                         }
                         stack.open(target, args)
                         menu = false
@@ -177,7 +170,14 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
                                     if (name == "Команды") {
                                         menu = !menu
                                         search = ""
-                                    } else launchItem(name)
+                                    } else {
+                                        val existing = stack.current.find { it.name == name }
+                                        if (existing == null) launchItem(name) else {
+                                            stack.raise(existing)
+                                            menu = false
+                                            search = ""
+                                        }
+                                    }
                                 }
                             )
                         }
@@ -191,6 +191,11 @@ private fun WorkspaceContent(stack: WindowStack, remote: Boolean, register: (((B
 @Composable
 private fun DeviceContent(stack: WindowStack, manager: DebianRuntimeManager, displaySettings: () -> Unit) {
     val context = LocalContext.current.applicationContext
+    var diagnostics by rememberSaveable { mutableStateOf(false) }
+    if (diagnostics) {
+        DiagnosticPanel(stack, manager) { diagnostics = false }
+        return
+    }
     var snapshot by remember { mutableStateOf<DeviceSnapshot?>(null) }
     var failed by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(true) }
@@ -213,7 +218,10 @@ private fun DeviceContent(stack: WindowStack, manager: DebianRuntimeManager, dis
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Dizzy Desktop ${BuildConfig.VERSION_NAME}")
         UpdateButton()
-        OutlinedButton(onClick = displaySettings) { Text("Рабочие столы и масштаб") }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = displaySettings) { Text("Рабочие столы и масштаб") }
+            OutlinedButton(onClick = { diagnostics = true }) { Text("Диагностика") }
+        }
         @Composable fun option(label: String, checked: Boolean, change: (Boolean) -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f))
@@ -240,29 +248,6 @@ private fun DeviceContent(stack: WindowStack, manager: DebianRuntimeManager, dis
         }
         Text("Последний тест · $result" +
             "\nИзменения вступят в силу при следующем запуске Firefox. Для проверки WebRender откройте about:support.")
-        var benchmark by remember { mutableStateOf(graphics.getString("benchmark-${stack.profileId}", "ещё не запускался")) }
-        val benchmarkScope = rememberCoroutineScope()
-        OutlinedButton(onClick = {
-            benchmarkScope.launch { benchmark = manager.runGraphicsBenchmark(stack.profileId) }
-        }) { Text("Запустить тест Vulkan") }
-        Text("Бенчмарк · $benchmark", color = Color.White)
-        var testingFex by remember { mutableStateOf(false) }
-        var fexStatus by rememberSaveable { mutableStateOf("Первая проверка скачает FEX (3,4 МБ).") }
-        OutlinedButton(enabled = !testingFex, onClick = {
-            testingFex = true
-            benchmarkScope.launch {
-                try {
-                    fexStatus = manager.testFex()
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    fexStatus = "Ошибка проверки FEX · ${error.message.orEmpty().take(300)}"
-                } finally {
-                    testingFex = false
-                }
-            }
-        }) { Text("Проверить x86-64 через FEX") }
-        Text(if (testingFex) "Подготовка FEX и запуск программы…" else fexStatus)
         option("Помощница Dizzy", stack.showAssistant) { stack.showAssistant = it }
         option("Русская раскладка Firefox", stack.russian) { stack.russian = it }
         option("Не выключать экран при работе", stack.keepAwake) { stack.keepAwake = it }
@@ -282,7 +267,7 @@ private fun DeviceContent(stack: WindowStack, manager: DebianRuntimeManager, dis
             }) { Text(label) }
         }
         HorizontalDivider()
-        Text("Диагностика", style = MaterialTheme.typography.titleLarge)
+        Text("Об устройстве", style = MaterialTheme.typography.titleLarge)
         TextButton(onClick = { failed=false; refreshing=true; request++ }, enabled = !refreshing) {
             Text(stringResource(R.string.refresh))
         }

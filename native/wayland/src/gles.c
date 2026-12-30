@@ -3,6 +3,7 @@
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <stdlib.h>
+#include <string.h>
 
 // Each session owns a context. Dispatch may resume on a different IO worker,
 // so no context remains current across JNI calls.
@@ -11,6 +12,8 @@ typedef struct {
     EGLContext context;
     EGLSurface surface;
     int width, height;
+    unsigned char *packed;
+    size_t capacity;
 } Renderer;
 
 static const char vertex[] =
@@ -31,6 +34,7 @@ void dizzy_gl_free(Renderer *r) {
     if (!r) return;
     if (r->surface) eglDestroySurface(r->display, r->surface);
     if (r->context) eglDestroyContext(r->display, r->context);
+    free(r->packed);
     // Android and other windows share the default display.
     free(r);
 }
@@ -88,7 +92,31 @@ fail:
     return NULL;
 }
 
-int dizzy_gl_draw(Renderer *r, const void *pixels, int width, int height) {
+// Some GLES drivers copy a strided subimage one row at a time. Submit a
+// single contiguous block, reusing the staging memory for this window.
+static const void *pack_region(Renderer *r, const unsigned char *pixels,
+                               int x, int y, int width, int height) {
+    if (x < 0 || y < 0 || width <= 0 || height <= 0 ||
+        x > r->width - width || y > r->height - height) return NULL;
+    size_t stride = (size_t)r->width * 4;
+    const unsigned char *start = pixels + y * stride + x * 4;
+    if (width == r->width) return start;
+    size_t row = (size_t)width * 4;
+    size_t bytes = row * height;
+    if (bytes > r->capacity) {
+        unsigned char *packed = realloc(r->packed, bytes);
+        if (!packed) return NULL;
+        r->packed = packed;
+        r->capacity = bytes;
+    }
+    for (int i = 0; i < height; ++i) {
+        memcpy(r->packed + row * i, start + stride * i, row);
+    }
+    return r->packed;
+}
+
+int dizzy_gl_draw(Renderer *r, const void *pixels, int width, int height,
+                  int x, int y, int upload_width, int upload_height) {
     if (!eglMakeCurrent(r->display,r->surface,r->surface,r->context)) return 0;
     EGLint w=0,h=0;
     eglQuerySurface(r->display,r->surface,EGL_WIDTH,&w);
@@ -99,7 +127,12 @@ int dizzy_gl_draw(Renderer *r, const void *pixels, int width, int height) {
         r->width=width;
         r->height=height;
     } else {
-        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+        const void *data = pack_region(r, pixels, x, y, upload_width, upload_height);
+        if (data) {
+            glTexSubImage2D(GL_TEXTURE_2D,0,x,y,upload_width,upload_height,GL_RGBA,GL_UNSIGNED_BYTE,data);
+        } else {
+            glTexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+        }
     }
     glDrawArrays(GL_TRIANGLES,0,3);
     int ok = w>0 && h>0 && glGetError()==GL_NO_ERROR && eglSwapBuffers(r->display,r->surface);

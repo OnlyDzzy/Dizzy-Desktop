@@ -11,6 +11,28 @@ internal data class SteamProgress(
     val nativeWindow: Boolean = false,
 )
 
+/** Starts with WebHelper, independently of downloads and Valve's file check. */
+internal class SteamWindowStartup(private val arm: Boolean) {
+    enum class State { WAITING, READY, RETRY_CPU, TIMED_OUT }
+
+    private var startedAt: Long? = null
+    private var contentSince: Long? = null
+
+    fun observe(now: Long, sandboxReady: Boolean, hasContent: Boolean, usingGpu: Boolean): State {
+        val elapsed = now - (startedAt ?: now.also { startedAt = it })
+        if (!sandboxReady) {
+            // ArmSandboxGuard owns its own timeout. Never retry a sandbox failure as a GPU failure.
+            contentSince = null
+            return State.WAITING
+        }
+        // A short-lived dialog can precede a blank root while the helper restarts.
+        contentSince = if (hasContent) contentSince ?: now else null
+        if (elapsed >= 10_000 && contentSince?.let { now - it >= 1_000 } == true) return State.READY
+        if (elapsed < (if (arm) 90_000 else 180_000)) return State.WAITING
+        return if (arm && usingGpu) State.RETRY_CPU else State.TIMED_OUT
+    }
+}
+
 internal class SteamPackageProgress(private val total: Int, private val reason: String, private val report: (SteamProgress) -> Unit) {
     private var verified = 0
 

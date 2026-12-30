@@ -34,7 +34,7 @@
     <string name="update_title">Обновления Dizzy Desktop</string>
     <string name="update_checking">Проверяем GitHub Releases…</string>
     <string name="update_no_release">В GitHub пока нет опубликованных релизов.</string>
-    <string name="update_no_apk">В последнем релизе нет APK для обновления.</string>
+    <string name="update_no_apk">Среди проверенных стабильных релизов нет подходящего APK.</string>
     <string name="update_current">Установлена актуальная версия.</string>
     <string name="update_check_failed">Не удалось проверить обновления. Проверьте подключение и доступность репозитория GitHub.</string>
     <string name="update_available">Доступна версия %1$s.</string>

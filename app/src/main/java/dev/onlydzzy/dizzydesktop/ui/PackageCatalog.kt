@@ -35,7 +35,7 @@ internal fun PackageCatalog(manager: DebianRuntimeManager, exit: () -> Unit, cha
             try {
                 if (item != null) {
                     if (remove) manager.removePackage(item.id) { message = it }
-                    else manager.installPackage(item.id) { message = it }
+                    else manager.installPackage(item.id, expectedVersion = item.version) { message = it }
                     changed()
                 }
                 packages = manager.packageCatalog(refresh)
@@ -59,8 +59,14 @@ internal fun PackageCatalog(manager: DebianRuntimeManager, exit: () -> Unit, cha
         message = "Проверка зависимостей…"
         scope.launch {
             try {
-                message = manager.previewInstall(item.id)
-                confirm = item
+                val summary = manager.previewInstall(item)
+                if (summary == null) {
+                    packages = manager.packageCatalog()
+                    message = "Уже установлен пакет ${item.id} ${item.version}"
+                } else {
+                    message = summary
+                    confirm = item
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -95,6 +101,7 @@ internal fun PackageCatalog(manager: DebianRuntimeManager, exit: () -> Unit, cha
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(item.name, style = MaterialTheme.typography.titleLarge)
+            Text(item.id + " · " + if (item.update) "${item.installed} → ${item.version}" else item.version)
             Text(message, color = MaterialTheme.colorScheme.primary)
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Button(modifier = Modifier.fillMaxWidth(), onClick = { confirm = null; load(item = item) }) {
@@ -102,7 +109,6 @@ internal fun PackageCatalog(manager: DebianRuntimeManager, exit: () -> Unit, cha
                 }
                 TextButton(modifier = Modifier.fillMaxWidth(), onClick = { confirm = null; message = "" }) { Text("Отмена") }
             }
-            Text(item.id + " · " + item.version)
             Text(item.description)
             if (item.id == "firefox-esr") Text("Это отдельный пакет Debian. Встроенный Firefox останется в доке.")
         }

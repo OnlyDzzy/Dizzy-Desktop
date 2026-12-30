@@ -63,4 +63,15 @@ class ArmSandboxTest {
             flag.delete()
         }
     }
+
+    @Test fun revealRechecksTheRendererEvenBetweenScheduledPolls() {
+        marker.writeText("101")
+        var state = ArmSandbox.FILTERED
+        val guard = ArmSandboxGuard(folder.root) { state }
+        assertTrue(guard.checkSession(0))
+        state = ArmSandbox.UNKNOWN
+        assertThrows(IllegalStateException::class.java) {
+            guard.checkSession(1_000, beforeReveal = true)
+        }
+    }
 }

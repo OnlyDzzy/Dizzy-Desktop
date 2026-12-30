@@ -59,6 +59,37 @@ internal sealed interface UpdateCheck {
     data class Available(val asset: UpdateAsset) : UpdateCheck
 }
 
+internal data class ReleaseFile(
+    val tag: String,
+    val draft: Boolean,
+    val prerelease: Boolean,
+    val name: String,
+    val state: String,
+    val url: String,
+    val size: Long,
+    val digest: String
+)
+
+internal fun selectUpdate(uploads: Sequence<ReleaseFile>, installedCode: Long): UpdateCheck {
+    val (code, file) = uploads
+        .filter { !it.draft && !it.prerelease && it.state == "uploaded" }
+        .mapNotNull { file ->
+            val code = apkName.matchEntire(file.name)?.groupValues?.get(1)?.toLongOrNull()
+            code?.let { it to file }
+        }
+        .maxByOrNull { it.first } ?: return UpdateCheck.NoApk
+    if (code <= installedCode) return UpdateCheck.UpToDate
+
+    val url = URI(file.url)
+    val path = url.path.orEmpty()
+    if (url.host != "github.com" ||
+        !path.startsWith("/OnlyDzzy/Dizzy-Desktop/releases/download/") ||
+        !path.endsWith("/${file.name}") ||
+        file.size !in 1..MAX_APK_BYTES || !digestFormat.matches(file.digest)
+    ) throw IOException("Invalid update metadata")
+    return UpdateCheck.Available(UpdateAsset(code, file.tag, url, file.size, file.digest.removePrefix("sha256:")))
+}
+
 internal object GitHubUpdates {
     private val cacheLock = Mutex()
 
@@ -76,36 +107,27 @@ internal object GitHubUpdates {
             if (getJson(REPOSITORY) == null) throw IOException("Update repository unavailable")
             return@withContext UpdateCheck.NoRelease
         }
-        val candidates = buildList {
+        val uploads = sequence {
             for (releaseIndex in 0 until releases.length()) {
                 val release = releases.optJSONObject(releaseIndex) ?: continue
-                if (release.optBoolean("draft") || release.optBoolean("prerelease")) continue
                 val assets = release.optJSONArray("assets") ?: continue
-                val tag = release.optString("tag_name")
                 for (assetIndex in 0 until assets.length()) {
                     val asset = assets.optJSONObject(assetIndex) ?: continue
-                    val name = asset.optString("name")
-                    val code = apkName.matchEntire(name)?.groupValues?.get(1)?.toLongOrNull()
-                        ?: continue
-                    if (asset.optString("state") == "uploaded") add(Triple(code, tag, asset))
+                    yield(ReleaseFile(
+                        tag = release.optString("tag_name"),
+                        draft = release.optBoolean("draft"),
+                        prerelease = release.optBoolean("prerelease"),
+                        name = asset.optString("name"),
+                        state = asset.optString("state"),
+                        url = asset.optString("browser_download_url"),
+                        size = asset.optLong("size", -1L),
+                        digest = asset.optString("digest")
+                    ))
                 }
             }
         }
-        val (code, tag, asset) = candidates.maxByOrNull { it.first }
-            ?: return@withContext UpdateCheck.NoApk
-        val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-        if (code <= packageInfo.longVersionCode) return@withContext UpdateCheck.UpToDate
-
-        val url = URI(asset.getString("browser_download_url"))
-        val size = asset.getLong("size")
-        val digest = asset.getString("digest")
-        val path = url.path.orEmpty()
-        if (url.host != "github.com" ||
-            !path.startsWith("/OnlyDzzy/Dizzy-Desktop/releases/download/") ||
-            !path.endsWith("/${asset.getString("name")}") ||
-            size !in 1..MAX_APK_BYTES || !digestFormat.matches(digest)
-        ) throw IOException("Invalid update metadata")
-        UpdateCheck.Available(UpdateAsset(code, tag, url, size, digest.removePrefix("sha256:")))
+        val installed = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+        selectUpdate(uploads, installed)
     }
 
     suspend fun download(

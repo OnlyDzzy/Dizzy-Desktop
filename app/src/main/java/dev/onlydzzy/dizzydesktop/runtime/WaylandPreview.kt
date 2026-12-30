@@ -117,7 +117,7 @@ internal object WaylandPreview {
                         val steamStart = android.os.SystemClock.elapsedRealtime()
                         val updater = if (steam) SteamUpdater() else null
                         var steamReady = false
-                        var browserStartedAt: Long? = null
+                        val startup = if (steam) SteamWindowStartup(arm) else null
                         var nextReport = 0L
                         var lastSize = 0L
                         var checkArmMode = arm && directory.resolve("arm-gpu").isFile
@@ -134,12 +134,17 @@ internal object WaylandPreview {
                                 val progress = checkNotNull(updater).read(directory, stage)
                                 val label = if (stage == "browser" && !sandboxReady) "Проверяем песочницу CEF" else progress.label
                                 onStage(progress.copy(label = "$label · ${(now - steamStart) / 1000} с"))
-                                // The helper can abort several times immediately after installation.
-                                if (stage == "browser") {
-                                    val started = browserStartedAt ?: now.also { browserStartedAt = it }
-                                    val elapsed = now - started
-                                    // A timeout or nonblank pixels must never authorize an unverified ARM helper.
-                                    steamReady = sandboxReady && (elapsed >= 90_000 || (elapsed >= 10_000 && (!arm || hasContent(handle))))
+                                if (stage == "browser" && running.isAlive) {
+                                    val usingGpu = checkArmMode && !directory.resolve("arm-helper-cpu").isFile
+                                    when (checkNotNull(startup).observe(now, sandboxReady,
+                                        sandboxReady && hasContent(handle), usingGpu)) {
+                                        SteamWindowStartup.State.WAITING -> Unit
+                                        SteamWindowStartup.State.READY ->
+                                            steamReady = sandbox?.checkSession(now, beforeReveal = true) ?: true
+                                        SteamWindowStartup.State.RETRY_CPU -> throw ArmGraphicsFailed()
+                                        SteamWindowStartup.State.TIMED_OUT ->
+                                            error("WebHelper запустился, но интерфейс Steam не появился. Повторите запуск.")
+                                    }
                                 }
                             }
                             if (checkArmMode && android.os.SystemClock.elapsedRealtime() >= nextGpuCheck) {
@@ -200,9 +205,12 @@ internal object WaylandPreview {
                         }
                         check(withTimeoutOrNull(deadline) {
                             // XWayland maps a black root window before the updater even starts.
-                            while (!pump(-1, -1f, -1f) || (steam && !steamReady)) {
+                            while (true) {
+                                val presented = pump(-1, -1f, -1f)
+                                if (presented && !steam) break
                                 checkClient()
                                 currentCoroutineContext().ensureActive()
+                                if (presented && steamReady) break
                             }
                             true
                         } == true) { "Wayland frame timed out" }

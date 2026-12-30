@@ -82,11 +82,11 @@ internal class DesktopState(app: Application) : AndroidViewModel(app) {
         val windows = saved.optJSONArray("windows") ?: return
         for (i in 0 until windows.length()) {
             val item = windows.optJSONObject(i) ?: continue
-            val name = item.optString("name")
+            val name = DesktopLauncher.restoredName(item.optString("name")) ?: continue
             if (!installed && name != "Устройство" || tasks.any { it.name == name }) continue
             // Resolve executable arguments again from installed desktop entries.
             val args = when (name) {
-                "Steam","Firefox ESR","Files","Links","Terminal","Debian","Устройство" -> null
+                "Steam","Firefox ESR","Files","Links","Debian","Устройство" -> null
                 else -> apps[name] ?: continue
             }
             val profile = item.optString("profile").takeIf { it == "phone" || it == "monitor" } ?: profileId

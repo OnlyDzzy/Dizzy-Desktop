@@ -1,9 +1,48 @@
 package dev.onlydzzy.dizzydesktop.ui
 
+import dev.onlydzzy.dizzydesktop.runtime.DesktopBackend
 import org.junit.Assert.*
 import org.junit.Test
 
 class WindowStackTest {
+    @Test fun steamReusesTheSameSessionOnBothDisplaysEvenAfterDisconnect() {
+        val phone = WindowStack()
+        val monitor = WindowStack("monitor")
+        phone.peer = monitor
+        monitor.peer = phone
+        phone.destination = monitor
+        monitor.destination = phone
+        phone.open("Steam", null)
+        monitor.open("Steam", null)
+        val args = DesktopBackend.steamLinux
+        phone.open("Steam Linux", args)
+        val steam = phone.active!!
+        val session = steam.session
+        steam.minimized = true
+        monitor.space = 3
+        assertEquals("Перенести Steam Linux сюда", monitor.steamLinuxAction)
+        monitor.open("Steam Linux", args)
+        assertSame(session, monitor.active!!.session)
+        assertEquals(3, steam.space)
+        assertEquals("Steam", phone.tasks.single().name)
+        monitor.space = 2
+        assertEquals("Показать Steam Linux", monitor.steamLinuxAction)
+        monitor.open("Steam Linux", args)
+        assertEquals(3, monitor.space)
+        assertSame(steam, monitor.active)
+        phone.destination = null
+        monitor.destination = null
+        phone.restore(DesktopTask("Steam Linux", args, 0))
+        assertEquals(1, phone.tasks.size)
+        phone.open("Steam Linux", args)
+        assertSame(session, phone.active!!.session)
+        assertEquals("Steam", monitor.tasks.single().name)
+        phone.close(steam)
+        assertEquals("Steam Linux", monitor.steamLinuxAction)
+        monitor.open("Steam Linux", args)
+        assertNotSame(session, monitor.active!!.session)
+    }
+
     @Test fun offlineMonitorWindowsAreReachableAndStillProtectTheProfile() {
         val phone = WindowStack()
         val monitor = WindowStack("monitor")

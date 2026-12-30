@@ -15,6 +15,7 @@ use wayland_server::{
 };
 
 mod clipboard;
+mod damage;
 mod desktop;
 mod resize;
 
@@ -40,6 +41,7 @@ struct Compositor {
     wine: Option<Vec<WineLayer>>,
     window: Option<Window>,
     base: Option<Frame>,
+    texture: damage::TextureDamage<wayland_server::backend::ObjectId>,
     presented: bool,
     steam: bool,
     resized_at: Option<std::time::Instant>,
@@ -127,6 +129,7 @@ struct Buffer {
 #[derive(Default)]
 struct Pending {
     detach: bool,
+    damage: damage::Damage,
     buffer: Option<wl_buffer::WlBuffer>,
     callbacks: Vec<wl_callback::WlCallback>,
 }
@@ -327,14 +330,28 @@ impl Dispatch<wl_surface::WlSurface, SurfaceState> for Compositor {
                 pending.detach = buffer.is_none();
                 pending.buffer = buffer;
             }
+            wl_surface::Request::DamageBuffer { x, y, width, height } if state.steam => {
+                pending.damage.add(x, y, width, height);
+            }
+            wl_surface::Request::Damage { .. } if state.steam => {
+                pending.damage = damage::Damage::Full;
+            }
             wl_surface::Request::Frame { callback } => {
                 pending.callbacks.push(init.init(callback, ()))
             }
             wl_surface::Request::Commit => {
-                if std::mem::take(&mut pending.detach) {
+                let damage = std::mem::take(&mut pending.damage);
+                let attached = pending.buffer.is_some();
+                let buffer = pending.buffer.take().filter(Resource::is_alive);
+                let detached = std::mem::take(&mut pending.detach);
+                if detached || (buffer.is_none() && (attached || damage != damage::Damage::Unspecified)) {
+                    // A detached or destroyed buffer cannot update the CPU copy.
+                    state.texture.invalidate();
+                }
+                if detached {
                     state.unmap_wine(&surface.id());
                 }
-                let configured = state.desktop.commit(surface, pending.buffer.is_some());
+                let configured = state.desktop.commit(surface, attached);
                 // DXVK can create a swapchain child without ever presenting it.
                 // Keep accepting GDI updates on the configured Wine owner.
                 let target = if configured && state.wine.is_some() {
@@ -343,11 +360,24 @@ impl Dispatch<wl_surface::WlSurface, SurfaceState> for Compositor {
                     state.desktop.display_surface(surface)
                         .filter(|s| configured || s.id() != surface.id())
                 };
-                if let Some(buffer) = pending.buffer.take().filter(Resource::is_alive) {
+                if let Some(buffer) = buffer {
                     if let (Some(data), Some(target)) = (buffer.data::<Buffer>(), target) {
                         let popup = state.desktop.popups.iter_mut().find(|p| p.id == target.id());
-                        let reuse = if popup.is_none() && state.wine.is_none() { state.base.take().map(|b| b.pixels) } else { None };
-                        match Frame::read(data, reuse.unwrap_or_default()) {
+                        let previous = if popup.is_none() && state.wine.is_none() {
+                            state.base.take()
+                        } else {
+                            None
+                        };
+                        let read_damage = if state.steam && popup.is_none() {
+                            if !previous.as_ref().is_some_and(|f| f.alpha == data.alpha) {
+                                state.texture.invalidate();
+                            }
+                            state.texture.commit(surface.id(), data.width, data.height, damage)
+                        } else {
+                            damage::Damage::Full
+                        };
+                        let pixels = previous.map(|frame| frame.pixels).unwrap_or_default();
+                        match Frame::read(data, pixels, read_damage) {
                             Ok(mut frame) => {
                                 if let Some(p) = popup {
                                     if !p.closed {
@@ -355,13 +385,22 @@ impl Dispatch<wl_surface::WlSurface, SurfaceState> for Compositor {
                                     }
                                 } else {
                                     let (width, height) = state.desktop.apply_view(&surface.id(), &mut frame);
+                                    if state.steam && (frame.width, frame.height) != (data.width, data.height) {
+                                        // A cropped CPU copy cannot serve as the next SHM baseline.
+                                        state.texture.invalidate();
+                                    }
                                     state.map_frame(target, frame, (width, height));
                                 }
                                 state.desktop.repaint = true;
                             }
-                            Err(error) => surface
-                                .post_error(wl_surface::Error::InvalidSize, error.to_string()),
+                            Err(error) => {
+                                state.texture.invalidate();
+                                surface.post_error(wl_surface::Error::InvalidSize, error.to_string());
+                            }
                         }
+                    } else if state.steam {
+                        // A skipped commit may have changed pixels in the source.
+                        state.texture.invalidate();
                     }
                     buffer.release();
                 }
@@ -413,7 +452,10 @@ type Handle = *mut libc::c_void;
 unsafe extern "C" {
     fn dizzy_gl_new(window: Handle) -> Handle;
     fn dizzy_gl_free(renderer: Handle);
-    fn dizzy_gl_draw(renderer: Handle, pixels: *const u8, width: i32, height: i32) -> i32;
+    fn dizzy_gl_draw(
+        renderer: Handle, pixels: *const u8, width: i32, height: i32,
+        x: i32, y: i32, upload_width: i32, upload_height: i32,
+    ) -> i32;
 }
 
 struct Window(Handle, (usize, usize), Handle);
@@ -432,17 +474,11 @@ struct Frame {
     alpha: bool,
 }
 impl Frame {
-    fn read(buffer: &Buffer, mut frame: Vec<u8>) -> io::Result<Self> {
+    fn read(buffer: &Buffer, mut frame: Vec<u8>, damage: damage::Damage) -> io::Result<Self> {
         // Keep Wayland BGRA in memory. The shader handles channel order.
-        let row_bytes = buffer.width * 4;
-        frame.resize(row_bytes * buffer.height, 0);
-        if buffer.stride == row_bytes {
-            buffer.pool.0.read_exact_at(&mut frame, buffer.offset)?;
-        } else {
-            for (y, row) in frame.chunks_exact_mut(row_bytes).enumerate() {
-                buffer.pool.0.read_exact_at(row, buffer.offset + (y * buffer.stride) as u64)?;
-            }
-        }
+        damage.read_pixels(&mut frame, buffer.width, buffer.height, buffer.stride, |offset, bytes| {
+            buffer.pool.0.read_exact_at(bytes, buffer.offset + offset as u64)
+        })?;
         Ok(Self {
             width: buffer.width,
             height: buffer.height,
@@ -452,9 +488,14 @@ impl Frame {
     }
 }
 impl Window {
-    fn present(&mut self, buffer: &Frame, frame: &[u8], target_width: usize, target_height: usize) -> io::Result<()> {
+    fn present(
+        &mut self, buffer: &Frame, frame: &[u8],
+        target_width: usize, target_height: usize, damage: damage::Damage,
+    ) -> io::Result<()> {
         if !self.2.is_null() {
-            if unsafe { dizzy_gl_draw(self.2, frame.as_ptr(), buffer.width as i32, buffer.height as i32) } != 0 {
+            let (w, h) = (buffer.width as i32, buffer.height as i32);
+            let [x, y, width, height] = damage.upload(w, h);
+            if unsafe { dizzy_gl_draw(self.2, frame.as_ptr(), w, h, x, y, width, height) } != 0 {
                 return Ok(());
             }
             unsafe { dizzy_gl_free(self.2) };
@@ -524,6 +565,7 @@ fn new_session(path: &Path) -> Result<Session, Box<dyn std::error::Error>> {
         compositor: Compositor {
             window: None,
             base: None,
+            texture: damage::TextureDamage::new(),
             wine: path.with_file_name("wine-session").exists().then(Vec::new),
             presented: false,
             steam: path.with_file_name("steam-session").exists(),
@@ -565,6 +607,7 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
     surface: JObject,
 ) {
     let c = &mut unsafe { &mut *(handle as *mut Session) }.compositor;
+    c.texture.invalidate();
     c.window = None;
     c.window = if surface.is_null() {
         None
@@ -585,7 +628,7 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
 ) -> jni::sys::jboolean {
     let session = unsafe { &*(handle as *const Session) };
     session.compositor.base.as_ref().is_some_and(|frame| {
-        !resize::cleared(&frame.pixels, frame.width, frame.height)
+        resize::steam_content(&frame.pixels, frame.width, frame.height)
     }) as jni::sys::jboolean
 }
 
@@ -677,11 +720,16 @@ pub unsafe extern "system" fn Java_dev_onlydzzy_dizzydesktop_runtime_WaylandPrev
                 let mixed = c.desktop.composite(base);
                 let pixels = mixed.as_deref().unwrap_or(&base.pixels);
                 let dialog = c.overlay(pixels);
+                if mixed.is_some() || dialog.is_some() {
+                    // The next base frame must erase any composited popup.
+                    c.texture.invalidate();
+                }
                 let (base, pixels) = dialog.as_ref().map(|d| (d,d.pixels.as_slice())).unwrap_or((base,pixels));
                 if let Some(window) = &mut c.window {
                     // A disappearing Android surface is not a Wayland disconnect.
                     let (width, height) = c.desktop.output_size();
-                    if window.present(base, pixels, width, height).is_err() {
+                    if window.present(base, pixels, width, height, c.texture.take()).is_err() {
+                        c.texture.invalidate();
                         c.desktop.repaint = true;
                     }
                 }

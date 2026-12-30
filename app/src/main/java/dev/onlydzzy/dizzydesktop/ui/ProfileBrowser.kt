@@ -20,19 +20,11 @@ import dev.onlydzzy.dizzydesktop.runtime.*
 import kotlinx.coroutines.*
 
 @Composable
-internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, active: Boolean, launchProgram: (List<String>) -> Unit) {
+internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, active: Boolean, steamLinuxAction: String,
+                            launchProgram: (List<String>) -> Unit) {
     val context = LocalContext.current
     val graphics = remember { context.getSharedPreferences("graphics", android.content.Context.MODE_PRIVATE) }
     var fastSteam by remember { mutableStateOf(graphics.getBoolean("steamFast", true)) }
-    var armGpu by remember { mutableStateOf(graphics.getBoolean("armUseGpu", true)) }
-    var armStatus by remember { mutableStateOf("") }
-    var confirmArm by remember { mutableStateOf(false) }
-    LaunchedEffect(gaming, active) {
-        if (gaming && active) while (isActive) {
-            armStatus = graphics.getString("steamArmStatus", null).orEmpty()
-            delay(2000)
-        }
-    }
     var pageScroll by remember { mutableStateOf(graphics.getBoolean("steamPageScroll", false)) }
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
@@ -43,6 +35,7 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
     var rows by remember { mutableStateOf(emptyList<DizzyFile>()) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf<Float?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var executable by remember { mutableStateOf<String?>(null) }
     var download by remember { mutableStateOf<String?>(null) }
@@ -63,16 +56,30 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { status = "Не удалось открыть папку" }
     }
-    fun runOperation(operation: suspend CoroutineScope.(List<String>, ProfileStorage) -> String) {
-        val target = path
+    fun runTransfer(operation: suspend () -> String) {
         busy = true
         status = ""
+        progress = null
         transfer = scope.launch {
-            try { status = manager.withProfileFiles { operation(target, it) } }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { status = e.message ?: "Не удалось скопировать файл" }
+            try { status = operation() }
+            catch (e: CancellationException) { status = "Отменено"; throw e }
+            catch (e: Exception) {
+                status = if (e is java.io.IOException) "Не удалось скопировать файл. Проверьте доступ и свободное место."
+                    else e.message ?: "Не удалось скопировать файл"
+            }
             finally { busy = false; refresh++ }
         }
+    }
+    fun runOperation(operation: suspend CoroutineScope.(List<String>, ProfileStorage) -> String) {
+        val target = path
+        runTransfer { manager.withProfileFiles { coroutineScope { operation(target, it) } } }
+    }
+    fun reportTransfer(label: String, part: InstallerProgress) {
+        val size = part.size?.takeIf { it > 0 }
+        progress = size?.let { (part.bytes.toDouble() / it).toFloat().coerceIn(0f, 1f) }
+        val amount = Formatter.formatShortFileSize(context, part.bytes) +
+            (size?.let { " из " + Formatter.formatShortFileSize(context, it) } ?: "")
+        status = "$label ${part.index} из ${part.count} · $amount · ${part.name}"
     }
     val importer = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if (uri != null) runOperation { parts, files ->
@@ -85,34 +92,25 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
         }
     }
     val gameImporter = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) runOperation { _, files ->
-            files.games()
-            val batch = uris.map { uri ->
-                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                    ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: error("Нет имени файла")
-                uri to name
-            }
-            require(batch.map { it.second.lowercase() }.distinct().size == batch.size) {
-                "Выберите файлы с разными именами"
-            }
-            // Keep each multi-part installer together, including its original BIN names.
-            val destination = if (batch.size == 1) installers else {
-                val base = batch.firstOrNull { it.second.endsWith(".exe", true) }?.second
-                    ?.dropLast(4)?.take(60)?.trim()?.takeIf { it.isNotBlank() } ?: "Игра"
-                val existing = files.list(installers).map { it.name.lowercase() }.toSet()
-                val folder = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
-                    .first { it.lowercase() !in existing }
-                files.create(installers, folder)
-                installers + folder
-            }
-            for ((i, item) in batch.withIndex()) {
-                status = "Импорт ${i+1} из ${batch.size} · ${item.second}"
-                requireNotNull(resolver.openInputStream(item.first)).use { input ->
-                    files.save(destination, item.second, input) { ensureActive() }
+        if (uris.isNotEmpty()) runTransfer {
+            status = "Проверяем выбранные файлы"
+            val parts = withContext(Dispatchers.IO) {
+                uris.map { uri ->
+                    ensureActive()
+                    val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+                    resolver.query(uri, columns, null, null, null)?.use { cursor ->
+                        check(cursor.moveToFirst()) { "Файл недоступен" }
+                        val name = cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+                            ?: error("Нет имени файла")
+                        val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        val size = if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index).takeIf { it >= 0 } else null
+                        InstallerPart(name, size) { checkNotNull(resolver.openInputStream(uri)) { "Файл недоступен" } }
+                    } ?: error("Не удалось прочитать сведения о файле")
                 }
             }
-            withContext(Dispatchers.Main) { path = destination }
-            "Добавлено файлов: ${uris.size} · нажмите EXE для запуска"
+            val saved = manager.gameTransfers.importGame(parts) { reportTransfer("Импорт", it) }
+            path = saved.path
+            "Добавлено файлов: ${parts.size} · ${saved.name}"
         }
     }
     val exporter = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
@@ -145,13 +143,7 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
         Row(Modifier.horizontalScroll(rememberScrollState()).height(40.dp)) {
             if (busy) TextButton(onClick = { transfer?.cancel(); status = "Отменено" }) { Text("Отмена") }
             if (gaming) {
-                Button(enabled = !busy, onClick = { confirmArm = true }) { Text("Steam ARM64 · тест") }
-                TextButton(onClick = {
-                    armGpu = !armGpu
-                    graphics.edit().putBoolean("armUseGpu", armGpu).apply()
-                    status = "Изменение графики вступит в силу после перезапуска Steam ARM64"
-                }) { Text(if (armGpu) "GPU · Авто" else "Только CPU") }
-                Button(enabled = !busy, onClick = { launchProgram(DesktopBackend.steamLinux) }) { Text("Steam Linux") }
+                Button(enabled = !busy, onClick = { launchProgram(DesktopBackend.steamLinux) }) { Text(steamLinuxAction) }
                 Button(enabled = !busy, onClick = {
                     runOperation { _, files ->
                         files.games()
@@ -175,14 +167,15 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
             TextButton(enabled = !busy, onClick = { newFolder = "" }) { Text("+ Папка") }
             TextButton(enabled = !busy, onClick = { refresh++; status = "" }) { Text("Обновить") }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy) {
+            val fraction = progress
+            if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+        }
         if (status.isNotEmpty()) Text(status, color=MaterialTheme.colorScheme.secondary, maxLines=1,overflow=TextOverflow.Ellipsis)
         key(path) {
             LazyColumn(Modifier.weight(1f)) {
                 if (gaming && path == games) item {
-                    Text("ARM64 · песочница CEF не подтверждена. Не вводите данные аккаунта.",
-                        color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
-                    if (armStatus.isNotEmpty()) Text(armStatus, style = MaterialTheme.typography.bodySmall)
                     Text("Steam Linux · экспериментальный запуск. Устанавливайте игры в G:\\Название игры. Для запуска откройте папку игры и нажмите EXE.", style=MaterialTheme.typography.bodySmall)
                 }
                 if (rows.isEmpty() && !busy) item { Text("Нет файлов",Modifier.padding(10.dp)) }
@@ -207,20 +200,6 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
             }
         }
     }
-    if (confirmArm) AlertDialog(
-        onDismissRequest = { confirmArm = false },
-        title = { Text("Проверить Steam ARM64 без входа?") },
-        text = {
-            Text("Защита встроенного браузера Steam (песочница CEF) не подтверждена. Не вводите логин, пароль или код и не сканируйте QR-код.\n\nТест использует отдельный профиль. Первая загрузка займёт около 550 МиБ.")
-        },
-        confirmButton = {
-            TextButton(enabled = !busy, onClick = {
-                confirmArm = false
-                launchProgram(DesktopBackend.steamArm)
-            }) { Text("Запустить тест") }
-        },
-        dismissButton = { TextButton(onClick = { confirmArm = false }) { Text("Отмена") } },
-    )
     executable?.let { name ->
         AlertDialog(onDismissRequest = { executable = null }, title = { Text(name, maxLines = 2) },
             text = { Text("Запускайте только доверенные EXE. Для игр выбирайте диск G:. Программа получит доступ к файлам профиля и диску C. Настройки Wine сохраняются.") },
@@ -255,16 +234,11 @@ internal fun ProfileBrowser(manager: DebianRuntimeManager, gaming: Boolean, acti
                 label = { Text("Прямая HTTPS-ссылка на EXE") }) },
             confirmButton = { TextButton(enabled = url.isNotBlank(), onClick = {
                 download = null
-                runOperation { _, files ->
-                    var last = 0L
-                    val saved = files.downloadGame(url) { bytes, total ->
-                        if (bytes - last >= 1048576) {
-                            last = bytes
-                            status = "Загружено ${bytes / 1048576} МБ" + if (total > 0) " из ${total / 1048576} МБ" else ""
-                        }
-                    }
-                    withContext(Dispatchers.Main) { path = installers }
-                    "Скачано · $saved"
+                runTransfer {
+                    status = "Подключаемся к серверу"
+                    val saved = manager.gameTransfers.downloadGame(url) { reportTransfer("Загрузка", it) }
+                    path = saved.path
+                    "Скачано · ${saved.name}"
                 }
             }) { Text("Скачать") } },
             dismissButton = { TextButton(onClick = { download = null }) { Text("Отмена") } })
